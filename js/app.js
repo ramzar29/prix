@@ -2,7 +2,7 @@
 import { config, cache, attente, appeler, lienInvitation, lireInvitation, extraireLien } from './api.js';
 import { graphique } from './graphique.js';
 
-const VERSION_APP = 'Prix · v2';
+const VERSION_APP = 'Prix · v3';
 const racine = document.getElementById('app');
 
 let donnees = cache.get() || { articles: [], historique: {}, utilisateurs: [], heure: null };
@@ -36,6 +36,15 @@ const argent = v => (v === null || v === undefined || v === '' || isNaN(Number(v
 const nb = v => (v === '' || v === null || v === undefined || isNaN(Number(v))) ? null : Number(v);
 const jour = d => d ? new Date(d).toLocaleDateString('fr-CA', { day: 'numeric', month: 'short', year: new Date(d).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined }) : '';
 const heure = d => d ? new Date(d).toLocaleString('fr-CA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+/** « 49,99 $ », « 1 234,56 », « $49.99 » -> 49.99 (null si incompris). */
+function lirePrix(texte) {
+  let s = String(texte || '').replace(/[^\d.,]/g, '');
+  const v = s.lastIndexOf(','), p = s.lastIndexOf('.');
+  if (v >= 0 && p >= 0) s = v > p ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (v >= 0) s = /,\d{1,2}$/.test(s) ? s.replace(/,(?=\d{1,2}$)/, '.').replace(/,/g, '') : s.replace(/,/g, '');
+  const n = Math.round(parseFloat(s) * 100) / 100;
+  return n > 0 && n < 1000000 ? n : null;
+}
 const lienSur = u => /^https:\/\//i.test(String(u || '')) ? u : null;
 
 let minuterieToast;
@@ -285,7 +294,7 @@ function ecranDetail() {
       h('div', { class: 'grand-prix' }, argent(a.prix), ' ', variation(a)),
       h('div', { class: 'etiquettes' }, etiquettes(a)),
       a.statut === 'a-verifier' ? h('p', { class: 'alerte douce' },
-        (a.raison || 'Prix introuvable') + '. Demande à Claude « vérifie les prix » : il le lira à la main.') : null,
+        (a.raison || 'Prix introuvable') + '. Ouvre l\'article puis touche « J\'ai vu le prix » pour l\'entrer toi-même.') : null,
       h('div', { class: 'minmax' },
         h('div', {}, h('span', {}, 'Plus bas'), h('strong', {}, argent(a.prixMin))),
         h('div', {}, h('span', {}, 'Plus haut'), h('strong', {}, argent(a.prixMax))),
@@ -295,13 +304,22 @@ function ecranDetail() {
         hist.slice().reverse().map(p => h('li', {},
           h('span', {}, jour(p.date)),
           h('strong', {}, argent(p.prix)),
-          h('span', { class: 'petit' }, [p.dispo === 'rupture' ? 'rupture' : '', p.source === 'claude' ? 'lu par Claude' : ''].filter(Boolean).join(' · '))))) : null,
+          h('span', { class: 'petit' }, [p.dispo === 'rupture' ? 'rupture' : '', p.source === 'claude' ? 'lu par Claude' : '',
+            p.source === 'manuel' ? 'entré par ' + (p.par || '?') : ''].filter(Boolean).join(' · '))))) : null,
       h('p', { class: 'petit' },
         (a.ajoutePar ? 'Ajouté par ' + a.ajoutePar + ' le ' : 'Ajouté le ') + jour(a.ajouteLe),
         a.derniereVerif ? ' · vérifié ' + heure(a.derniereVerif) : ''),
       a.note ? h('p', { class: 'petit' }, 'Note : ' + a.note) : null,
       h('div', { class: 'actions' },
         lien ? h('a', { class: 'bouton principal', href: lien, target: '_blank', rel: 'noopener noreferrer' }, 'Ouvrir l\'article ↗') : null,
+        h('button', { class: 'secondaire', onclick: async () => {
+          const texte = prompt('Prix vu sur le site (ex. 49,99)', nb(a.prix) ? String(nb(a.prix)).replace('.', ',') : '');
+          if (texte === null) return;
+          const prix = lirePrix(texte);
+          if (!prix) { toast('Prix non compris. Écris par exemple 49,99'); return; }
+          const rep = await action('enregistrerPrix', { id: a.id, prix, source: 'manuel', par: config.moi });
+          if (rep) { toast('Prix enregistré : ' + argent(prix)); charger(); }
+        } }, '✏️ J\'ai vu le prix'),
         h('button', { class: 'secondaire', onclick: async e => {
           e.currentTarget.disabled = true; e.currentTarget.textContent = 'Lecture…';
           const rep = await action('verifier', { id: a.id, par: config.moi });
