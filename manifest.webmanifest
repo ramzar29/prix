@@ -16,8 +16,12 @@
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "share_target": {
-    "action": "./",
-    "method": "GET",
-    "params": { "title": "titre", "text": "texte", "url": "lien" }
+    "action": "./?partage=1",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "titre", "text": "texte", "url": "lien",
+      "files": [{ "name": "images", "accept": ["image/*", ".png", ".jpg", ".jpeg", ".webp"] }]
+    }
   }
 }

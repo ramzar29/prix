@@ -15,6 +15,11 @@ export const config = {
   set moi(v) { ecrireLS('moi', v); },
   get filtre() { return lireLS('filtre', 'tous'); },
   set filtre(v) { ecrireLS('filtre', v); },
+  get onglet() { return lireLS('onglet', 'articles'); },
+  set onglet(v) { ecrireLS('onglet', v); },
+  // Liste d'épicerie lue dans les captures : { semaine, enregistree, lignes: [{ magasin, article, prix, texte }] }
+  get brouillon() { return lireLS('brouillon'); },
+  set brouillon(v) { ecrireLS('brouillon', v); },
   enregistrer(api, jeton) { ecrireLS('api', api); ecrireLS('jeton', jeton); },
   oublier() { ['api', 'jeton', 'moi', 'cache', 'attente'].forEach(k => ecrireLS(k, null)); },
   get configure() { return !!(this.api && this.jeton); }
