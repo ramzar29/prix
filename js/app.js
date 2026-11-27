@@ -2,7 +2,7 @@
 import { config, cache, attente, appeler, lienInvitation, lireInvitation, extraireLien } from './api.js';
 import { graphique } from './graphique.js';
 
-const VERSION_APP = 'Prix · v1';
+const VERSION_APP = 'Prix · v2';
 const racine = document.getElementById('app');
 
 let donnees = cache.get() || { articles: [], historique: {}, utilisateurs: [], heure: null };
@@ -340,7 +340,7 @@ function ecranReglages() {
         h('div', {}, h('strong', {}, 'Inviter quelqu\'un'), h('div', { class: 'petit' }, 'Envoie le lien par texto : la personne ouvre le lien dans Chrome, puis « Ajouter à l\'écran d\'accueil ».')),
         h('button', { class: 'principal', onclick: inviter }, 'Partager')),
       h('div', { class: 'ligne-reglage' },
-        h('div', {}, h('strong', {}, 'Vérification automatique'), h('div', { class: 'petit' }, 'Chaque jour vers 7 h. Les articles « À vérifier » (souvent Amazon) : demande à Claude « vérifie les prix ».'))),
+        h('div', {}, h('strong', {}, 'Vérification automatique'), h('div', { class: 'petit' }, 'Chaque jour vers 5 h et 13 h. Les articles « À vérifier » (souvent Amazon) : demande à Claude « vérifie les prix ».'))),
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Déconnecter ce téléphone'), h('div', { class: 'petit' }, 'Il faudra rouvrir le lien d\'invitation.')),
         h('button', { class: 'danger', onclick: () => { if (confirm('Déconnecter ce téléphone ?')) { config.oublier(); donnees = { articles: [], historique: {}, utilisateurs: [], heure: null }; fenetre = null; afficher(); } } }, 'Déconnecter')),
