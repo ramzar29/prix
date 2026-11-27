@@ -5,7 +5,7 @@ import { graphique } from './graphique.js';
 import { lireImage } from './lecture.js';
 import { analyserCapture, fusionner, comparer, rechercher, groupes, semaineDe, nettoyerNom, cle } from './epicerie.js';
 
-const VERSION_APP = 'Prix · v5';
+const VERSION_APP = 'Prix · v6';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [], ...(cache.get() || {}) };
