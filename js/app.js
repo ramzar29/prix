@@ -1,10 +1,11 @@
 // Suivi de prix — interface.
 import { config, cache, attente, appeler, lienInvitation, lireInvitation, extraireLien } from './api.js';
+import qrcode from './qrcode.js';
 import { graphique } from './graphique.js';
 import { lireImage } from './lecture.js';
 import { analyserCapture, fusionner, comparer, rechercher, groupes, semaineDe, nettoyerNom, cle } from './epicerie.js';
 
-const VERSION_APP = 'Prix · v4';
+const VERSION_APP = 'Prix · v5';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [], ...(cache.get() || {}) };
@@ -14,7 +15,7 @@ let recherche = '';       // texte de la case de l'onglet Recherche
 let chargement = false;
 let erreur = null;
 let detailId = null;      // article ouvert
-let fenetre = null;       // 'reglages' | null
+let fenetre = null;       // 'reglages' | 'qr' | null
 let partage = null;       // lien reçu par « Partager »
 let saisie = '';          // texte de la case « lien » (gardé entre deux affichages)
 
@@ -156,6 +157,7 @@ function afficher() {
     racine.append(barreOnglets(onglet));
     if (detailId) racine.append(ecranDetail());
     if (fenetre === 'reglages') racine.append(ecranReglages());
+    if (fenetre === 'qr') racine.append(ecranQR());
   }
   document.body.classList.toggle('avec-onglets', !!pret);
   document.body.classList.toggle('bloque', !!(detailId || fenetre));
@@ -380,9 +382,11 @@ function ecranReglages() {
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Je suis'), h('div', { class: 'petit' }, config.moi)),
         h('button', { class: 'secondaire', onclick: () => { config.moi = null; fenetre = null; afficher(); } }, 'Changer')),
-      h('div', { class: 'ligne-reglage' },
-        h('div', {}, h('strong', {}, 'Inviter quelqu\'un'), h('div', { class: 'petit' }, 'Envoie le lien par texto : la personne ouvre le lien dans Chrome, puis « Ajouter à l\'écran d\'accueil ».')),
-        h('button', { class: 'principal', onclick: inviter }, 'Partager')),
+      h('div', { class: 'ligne-reglage empile' },
+        h('div', {}, h('strong', {}, 'Inviter quelqu\'un'), h('div', { class: 'petit' }, 'Envoie le lien par texto, ou fais scanner le code QR avec l\'appareil photo. La personne ouvre le lien dans Chrome, puis « Ajouter à l\'écran d\'accueil ».')),
+        h('div', { class: 'deux-boutons' },
+          h('button', { class: 'principal', onclick: inviter }, 'Partager le lien'),
+          h('button', { class: 'secondaire', onclick: () => { fenetre = 'qr'; afficher(); } }, 'Code QR'))),
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Vérification automatique'), h('div', { class: 'petit' }, 'Chaque jour vers 5 h et 13 h. Les articles « À vérifier » (souvent Amazon) : demande à Claude « vérifie les prix ».'))),
       h('div', { class: 'ligne-reglage' },
@@ -391,6 +395,33 @@ function ecranReglages() {
       h('p', { class: 'pied' }, VERSION_APP)));
 }
 
+/** Code QR du lien d'invitation, fabriqué sur le téléphone (le lien contient le code d'accès : aucun site externe). */
+function ecranQR() {
+  const fermer = () => { fenetre = 'reglages'; afficher(); };
+  const qr = qrcode(0, 'M');
+  qr.addData(lienInvitation(), 'Byte');
+  qr.make();
+  const n = qr.getModuleCount(), marge = 4, taille = 8;
+  const toile = document.createElement('canvas');
+  toile.width = toile.height = (n + marge * 2) * taille;
+  toile.className = 'code-qr';
+  toile.setAttribute('role', 'img');
+  toile.setAttribute('aria-label', 'Code QR du lien d\'invitation');
+  const c = toile.getContext('2d');
+  c.fillStyle = '#fff'; c.fillRect(0, 0, toile.width, toile.height);
+  c.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++)
+    if (qr.isDark(r, k)) c.fillRect((k + marge) * taille, (r + marge) * taille, taille, taille);
+  return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
+    h('section', { class: 'feuille' },
+      h('div', { class: 'feuille-entete' },
+        h('h2', {}, 'Code QR d\'invitation'),
+        h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
+      h('div', { class: 'zone-qr' }, toile),
+      h('p', { class: 'petit' }, 'Avec l\'appareil photo de l\'autre téléphone, vise ce code puis touche le lien qui apparaît. Il s\'ouvre dans Chrome : faire ensuite « Ajouter à l\'écran d\'accueil ».'),
+      h('p', { class: 'petit' }, '🔒 Ce code donne accès à l\'app : ne le montre qu\'aux personnes de confiance.'),
+      h('button', { class: 'secondaire', onclick: fermer }, 'Retour')));
+}
 // ------------------------------------------------------------------ épicerie (captures Flipp)
 
 function brouillon() {
