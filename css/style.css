@@ -14,6 +14,9 @@
   --orange: #a85b00;
   --orange-pale: #fdf0dc;
   --ombre: 0 1px 3px rgba(20, 30, 50, .08);
+  /* Couleurs des magasins : ordre fixe, vérifié pour rester distinctes (daltonisme compris) */
+  --serie-1: #257de0; --serie-2: #f47230; --serie-3: #00b894; --serie-4: #f2a600;
+  --serie-5: #ee7fac; --serie-6: #008a17; --serie-7: #6a4ce2; --serie-8: #ec4647;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -32,6 +35,8 @@
     --orange: #f0aa50;
     --orange-pale: #3a2c17;
     --ombre: none;
+    --serie-1: #338ced; --serie-2: #e76624; --serie-3: #00a888; --serie-4: #d28e05;
+    --serie-5: #e24d8b; --serie-6: #0aac23; --serie-7: #9887ef; --serie-8: #eb6263;
   }
 }
 
@@ -141,8 +146,14 @@ button:disabled { opacity: .6; }
 .minmax strong { font-size: 15px; }
 
 .graphique { width: 100%; height: auto; margin: 6px 0; }
-.graphique .courbe { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
-.graphique .point { fill: var(--accent); }
+.graphique { touch-action: pan-y; }
+.graphique .courbe { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.graphique .vieux { stroke-dasharray: 3 4; }
+.graphique .point { stroke: var(--surface); stroke-width: 1.5; }
+.graphique .curseur { stroke: var(--doux); }
+.lecture-graphique { display: flex; flex-wrap: wrap; gap: 2px 10px; min-height: 20px; font-size: 13px; color: var(--doux); }
+.lecture-prix { white-space: nowrap; color: var(--texte); }
+.puce-magasin { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; flex: none; }
 .graphique .repere { stroke: var(--ligne); stroke-dasharray: 3 3; }
 .graphique .etiquette { fill: var(--doux); font-size: 10px; padding: 0; }
 
@@ -236,3 +247,27 @@ select {
 .ligne-prix { display: flex; align-items: center; gap: 10px; font-size: 28px; font-weight: 700; }
 input.champ-prix { flex: 1; min-width: 0; font-size: 28px; font-weight: 700; text-align: right; }
 [hidden] { display: none !important; }
+
+/* Article à plusieurs magasins */
+.a-verifier { margin-top: 8px; padding: 5px 10px; border-radius: 10px; background: var(--orange-pale); color: var(--orange); font-size: 13px; font-weight: 600; }
+.nom-editable { border: 0; background: none; color: inherit; font-weight: inherit; text-align: left; padding: 0; word-break: break-word; }
+.nom-editable span { color: var(--doux); font-weight: 400; }
+.menu-article { border: 1px solid var(--ligne); border-radius: 14px; padding: 4px 12px 6px; margin: 6px 0 12px; }
+.menu-article .petit { margin-bottom: 8px; }
+.ligne-menu { display: block; width: 100%; min-height: 44px; text-align: left; border: 0; border-top: 1px solid var(--ligne); background: none; color: var(--texte); padding: 0; }
+.ligne-menu.rouge { color: var(--hausse); }
+.sous-prix { margin: 0; }
+.magasins { margin: 10px 0; border-top: 1px solid var(--ligne); }
+.magasin { border-bottom: 1px solid var(--ligne); }
+.magasin-ligne { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 52px; border: 0; background: none; color: var(--texte); text-align: left; padding: 6px 0; }
+.magasin-nom { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
+.magasin-ligne strong { white-space: nowrap; }
+.fleche { color: var(--doux); }
+.petit.orange { color: var(--orange); }
+.magasin .actions { margin: 4px 0 12px; }
+.magasin .alerte { margin: 4px 0 10px; }
+.large { width: 100%; }
+.actions .large { grid-column: 1 / -1; }
+.choix-articles { max-height: 50vh; overflow-y: auto; }
+.tout-historique { margin-top: 14px; }
+.tout-historique summary { padding: 8px 0; color: var(--accent); font-weight: 600; cursor: pointer; }

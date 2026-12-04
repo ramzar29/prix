@@ -1,12 +1,13 @@
 // Suivi de prix — interface.
 import { config, cache, attente, appeler, lienInvitation, lireInvitation, extraireLien } from './api.js';
 import qrcode from './qrcode.js';
-import { graphique } from './graphique.js';
+import { graphique, couleurMagasin } from './graphique.js';
+import { regrouper, groupeDe, nomMagasin } from './articles.js';
 import { lireImage } from './lecture.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 import { analyserCapture, fusionner, comparer, rechercher, groupes, semaineDe, nettoyerNom, cle } from './epicerie.js';
 
-const VERSION_APP = 'Prix · v7';
+const VERSION_APP = 'Prix · v8';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [], ...(cache.get() || {}) };
@@ -15,7 +16,9 @@ let vueEpicerie = 'liste'; // 'liste' | 'verif'
 let recherche = '';       // texte de la case de l'onglet Recherche
 let chargement = false;
 let erreur = null;
-let detailId = null;      // article ouvert
+let detailId = null;      // article ouvert (id du groupe de magasins)
+let magasinOuvert = null; // magasin déplié dans l'article ouvert
+let menuOuvert = false;   // menu ⋮ de l'article ouvert
 let fenetre = null;       // 'reglages' | 'qr' | null
 let partage = null;       // lien reçu par « Partager »
 let ajoutEnCours = false;
@@ -43,6 +46,8 @@ function h(tag, attrs = {}, ...enfants) {
 const argent = v => (v === null || v === undefined || v === '' || isNaN(Number(v))) ? '—'
   : Number(v).toLocaleString('fr-CA', { style: 'currency', currency: 'CAD' });
 const nb = v => (v === '' || v === null || v === undefined || isNaN(Number(v))) ? null : Number(v);
+/** Prix d'un magasin ; la devise est écrite si ce n'est pas le dollar canadien. */
+const prixMagasin = a => argent(a.prix) + (nb(a.prix) !== null && a.devise && a.devise !== 'CAD' ? ' ' + a.devise : '');
 const jour = d => d ? new Date(d).toLocaleDateString('fr-CA', { day: 'numeric', month: 'short', year: new Date(d).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined }) : '';
 const heure = d => d ? new Date(d).toLocaleString('fr-CA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 /** « 49,99 $ », « 1 234,56 », « $49.99 » -> 49.99 (null si incompris). */
@@ -148,10 +153,11 @@ function remplacerArticle(a) {
   cache.set(donnees);
 }
 
-async function ajouter(url, nom = '') {
+/** groupe : ajoute le lien comme autre magasin de cet article. */
+async function ajouter(url, nom = '', groupe = '') {
   const lien = extraireLien(url);
   if (!lien) { toast('Colle d\'abord un lien d\'article (https://…).'); return false; }
-  const demande = { url: lien, nom, par: config.moi || '' };
+  const demande = { url: lien, nom, par: config.moi || '', ...(groupe ? { groupe } : {}) };
   if (!navigator.onLine) {
     attente.ajouter(demande);
     toast('Hors ligne : le lien sera ajouté au retour du réseau.');
@@ -163,15 +169,28 @@ async function ajouter(url, nom = '') {
     const rep = await appeler('ajouter', demande);
     remplacerArticle(rep.article);
     const a = rep.article;
-    if (rep.doublon) toast('Déjà dans la liste : ' + (a.nom || a.magasin));
-    else if (nb(a.prix)) toast('Ajouté : ' + argent(a.prix) + ' — ' + (a.nom || a.magasin).slice(0, 60));
-    else toast('Ajouté. Prix à vérifier (le site ne se laisse pas lire automatiquement).', 5000);
+    if (rep.doublon) {
+      const autre = regrouper(donnees.articles).find(x => x.id === groupeDe(a));
+      toast('Déjà dans la liste : ' + autre.nom);
+      if (groupe && autre.id !== groupe && confirm('Ce lien est déjà dans « ' + autre.nom + ' ». Réunir les deux articles ?')) await joindre(autre.id, groupe);
+    } else if (nb(a.prix)) toast('Ajouté : ' + prixMagasin(a) + ' chez ' + nomMagasin(a));
+    else toast('Ajouté. Prix à vérifier : ' + nomMagasin(a) + ' ne se laisse pas lire automatiquement.', 5000);
     charger();
     return true;
   } catch (e) {
     toast(messageErreur(e), 5000);
     return false;
   } finally { afficher(); }
+}
+
+/** Met les magasins de l'article « groupe » dans l'article « vers ». */
+async function joindre(groupe, vers) {
+  const rep = await action('joindre', { groupe, vers }, 'Articles réunis ✓');
+  if (!rep) return;
+  donnees.articles.forEach(a => { if (groupeDe(a) === groupe) a.groupe = vers; });
+  cache.set(donnees);
+  ouvrirArticle(vers);
+  charger();
 }
 
 async function action(nom, donneesAction, succes) {
@@ -188,8 +207,14 @@ async function action(nom, donneesAction, succes) {
 
 // ------------------------------------------------------------------ écrans
 
+const ouvrirArticle = id => { detailId = id; magasinOuvert = null; menuOuvert = false; afficher(); };
+const cleFeuille = () => (fenetre || '') + '|' + (detailId || '');
+
 function afficher() {
   const y = window.scrollY;
+  // Fenêtre ouverte (article, réglages) : on garde aussi sa position et l'historique déplié.
+  const avant = racine.querySelector('.feuille');
+  const garder = avant && avant.dataset.cle === cleFeuille() ? { y: avant.scrollTop, hist: !!avant.querySelector('details[open]') } : null;
   const actif = document.activeElement;
   const idFocus = actif && ['champ-lien', 'champ-recherche'].includes(actif.id) ? actif.id : null;
   racine.replaceChildren();
@@ -207,6 +232,15 @@ function afficher() {
   document.body.classList.toggle('avec-onglets', !!pret);
   document.body.classList.toggle('bloque', !!(detailId || fenetre));
   window.scrollTo(0, y);
+  const apres = racine.querySelector('.feuille');
+  if (apres) {
+    apres.dataset.cle = cleFeuille();
+    if (garder) {
+      const details = apres.querySelector('details');
+      if (details && garder.hist) details.open = true;
+      apres.scrollTop = garder.y;
+    }
+  }
   if (idFocus && !detailId && !fenetre) document.getElementById(idFocus)?.focus();
 }
 
@@ -302,10 +336,11 @@ function ecranPrincipal() {
   };
 
   const filtre = config.filtre;
-  const personnes = [...new Set(donnees.articles.map(a => a.ajoutePar).filter(Boolean))].sort();
-  const nbAVerifier = donnees.articles.filter(a => a.statut === 'a-verifier').length;
-  let liste = [...donnees.articles];
-  if (filtre === 'a-verifier') liste = liste.filter(a => a.statut === 'a-verifier');
+  const articles = regrouper(donnees.articles);
+  const personnes = [...new Set(articles.map(a => a.ajoutePar).filter(Boolean))].sort();
+  const nbAVerifier = articles.filter(a => a.aVerifier.length).length;
+  let liste = [...articles];
+  if (filtre === 'a-verifier') liste = liste.filter(a => a.aVerifier.length);
   else if (filtre !== 'tous') liste = liste.filter(a => a.ajoutePar === filtre);
   liste.sort((a, b) => String(b.ajouteLe).localeCompare(String(a.ajouteLe)));
   const enAttente = attente.get();
@@ -323,13 +358,13 @@ function ecranPrincipal() {
             : h('button', { class: 'principal', onclick: valider }, 'Ajouter'))),
       erreur ? h('p', { class: 'alerte' }, erreur) : null,
       h('div', { class: 'puces filtres' },
-        puce('tous', 'Tous (' + donnees.articles.length + ')'),
+        puce('tous', 'Tous (' + articles.length + ')'),
         personnes.map(p => puce(p, p)),
         nbAVerifier ? puce('a-verifier', 'À vérifier (' + nbAVerifier + ')') : null),
       enAttente.map(o => h('div', { class: 'carte attente' }, h('div', { class: 'carte-nom' }, o.url), h('div', { class: 'carte-info' }, 'En attente du réseau…'))),
       liste.length === 0 && !enAttente.length
         ? h('div', { class: 'vide' },
-          h('p', {}, donnees.articles.length ? 'Aucun article dans ce filtre.' : 'Aucun article pour l\'instant.'),
+          h('p', {}, articles.length ? 'Aucun article dans ce filtre.' : 'Aucun article pour l\'instant.'),
           donnees.articles.length ? null : h('p', { class: 'petit' }, 'Astuce : dans Amazon ou Chrome, touche « Partager » puis « Prix » pour ajouter un article directement.'))
         : liste.map(carte),
       h('p', { class: 'pied' }, donnees.heure ? 'Mis à jour ' + heure(donnees.heure) : '')));
@@ -343,67 +378,174 @@ function variation(a) {
     (diff < 0 ? '↓ ' : '↑ ') + argent(Math.abs(diff)) + (pct ? ' (' + (pct > 0 ? '+' : '') + pct + ' %)' : ''));
 }
 
-function etiquettes(a) {
-  return [
-    a.statut === 'a-verifier' ? h('span', { class: 'etiquette orange' }, 'À vérifier') : null,
-    a.statut === 'nouveau' ? h('span', { class: 'etiquette gris' }, 'En attente') : null,
-    a.dispo === 'rupture' ? h('span', { class: 'etiquette rouge' }, 'Rupture') : null
-  ];
+/** Carte de la page principale : meilleur prix, magasin, et magasins à vérifier à la main. */
+function carte(art) {
+  const m = art.meilleur, n = art.magasins.length;
+  const ou = !m ? art.magasins.map(nomMagasin).join(', ')
+    : n > 1 ? 'Meilleur prix chez ' + nomMagasin(m) + ' · ' + n + ' magasins' : nomMagasin(m);
+  return h('button', { class: 'carte', onclick: () => ouvrirArticle(art.id) },
+    h('div', { class: 'carte-haut' },
+      h('div', { class: 'carte-nom' }, art.nom),
+      h('div', { class: 'carte-prix' }, m ? prixMagasin(m) : '—')),
+    h('div', { class: 'carte-bas' },
+      h('span', { class: 'carte-info' }, ou, h('br'), [art.ajoutePar ? 'ajouté par ' + art.ajoutePar : '', jour(art.ajouteLe)].filter(Boolean).join(' · ')),
+      h('span', { class: 'carte-droite' },
+        art.magasins.every(a => a.dispo === 'rupture') ? h('span', { class: 'etiquette rouge' }, 'Rupture') : null,
+        m ? variation(m) : null)),
+    art.aVerifier.length ? h('div', { class: 'a-verifier' }, '🔔 À vérifier : ' + [...new Set(art.aVerifier.map(nomMagasin))].join(', ')) : null);
 }
 
-function carte(a) {
-  return h('button', { class: 'carte', onclick: () => { detailId = a.id; afficher(); } },
-    h('div', { class: 'carte-haut' },
-      h('div', { class: 'carte-nom' }, a.nom || a.magasin || a.url),
-      h('div', { class: 'carte-prix' }, argent(a.prix))),
-    h('div', { class: 'carte-bas' },
-      h('span', { class: 'carte-info' }, [a.magasin, a.ajoutePar ? 'ajouté par ' + a.ajoutePar : '', jour(a.ajouteLe)].filter(Boolean).join(' · ')),
-      h('span', { class: 'carte-droite' }, etiquettes(a), variation(a))));
+/** Petite fenêtre posée par-dessus l'app ; contenu(fermer) donne l'élément à afficher. Renvoie ce qui est passé à fermer(). */
+function fenetreChoix(contenu) {
+  return new Promise(fini => {
+    const fermer = v => { fond.remove(); fini(v); };
+    const fond = h('div', { class: 'fond haut', onclick: e => { if (e.target === fond) fermer(null); },
+      onkeydown: e => { if (e.key === 'Escape') { e.stopPropagation(); fermer(null); } } }, contenu(fermer));
+    document.body.append(fond);
+    fond.querySelector('input, button').focus();
+  });
+}
+
+/** Colle un lien : renvoie le lien (accepté dès qu'il est collé), ou null si annulé. */
+const demanderLien = (titre, aide) => fenetreChoix(fermer => {
+  const probleme = h('p', { class: 'alerte', role: 'alert', hidden: true });
+  const refuser = texte => { probleme.textContent = texte; probleme.hidden = false; };
+  const accepter = texte => { const l = extraireLien(texte); if (l) fermer(l); else refuser('Ce n\'est pas un lien (https://…).'); };
+  let avant = '';
+  const champ = h('input', { type: 'url', inputmode: 'url', enterkeyhint: 'done', autocomplete: 'off', placeholder: 'https://…', 'aria-label': titre,
+    oninput: e => {
+      const colle = champ.value.length - avant.length > 11 || e.inputType === 'insertFromPaste';
+      avant = champ.value;
+      probleme.hidden = true;
+      if (colle && extraireLien(avant)) accepter(avant);
+    } });
+  const coller = async () => {
+    try { accepter(await navigator.clipboard.readText()); } catch { champ.focus(); refuser('Appuie longuement dans la case puis « Coller ».'); }
+  };
+  return h('form', { class: 'feuille fenetre-prix', role: 'dialog', 'aria-modal': 'true', novalidate: true,
+    onsubmit: e => { e.preventDefault(); accepter(champ.value); } },
+    h('h2', {}, titre),
+    h('p', { class: 'petit' }, aide),
+    champ, probleme,
+    h('div', { class: 'deux-boutons' },
+      h('button', { type: 'button', class: 'secondaire', onclick: () => fermer(null) }, 'Annuler'),
+      navigator.clipboard && navigator.clipboard.readText
+        ? h('button', { type: 'button', class: 'principal', onclick: coller }, '📋 Coller')
+        : h('button', { type: 'submit', class: 'principal' }, 'Ajouter')));
+});
+
+/** Choisir un autre article de la liste : renvoie l'article, ou null si annulé. */
+const choisirArticle = (titre, choix) => fenetreChoix(fermer =>
+  h('section', { class: 'feuille fenetre-prix', role: 'dialog', 'aria-modal': 'true', 'aria-label': titre },
+    h('h2', {}, titre),
+    h('div', { class: 'choix-articles' }, choix.map(a => h('button', { class: 'carte', onclick: () => fermer(a) },
+      h('div', { class: 'carte-nom' }, a.nom), h('div', { class: 'carte-info' }, a.magasins.map(nomMagasin).join(', '))))),
+    h('button', { class: 'secondaire', onclick: () => fermer(null) }, 'Annuler')));
+
+/** Nom ou rappel : mêmes valeurs pour tous les magasins de l'article. */
+async function modifierArticle(art, changement, succes) {
+  const rep = await action('modifier', { id: art.magasins[0].id, ...changement }, succes);
+  if (!rep) return;
+  donnees.articles.forEach(a => { if (groupeDe(a) === art.id) Object.assign(a, changement); });
+  cache.set(donnees);
+  afficher();
+}
+
+function renommerArticle(art) {
+  const nom = prompt('Nom de l\'article', art.nom);
+  if (nom !== null && nom.trim()) modifierArticle(art, { nom: nom.trim().slice(0, 150) }, 'Renommé ✓');
+}
+
+/** Menu ⋮ de l'article : rappel, renommer, joindre, supprimer. */
+function menuArticle(art, autres) {
+  return h('div', { class: 'menu-article' },
+    h('label', { class: 'rappel-article' },
+      h('span', {}, '🔔 Me rappeler de vérifier'),
+      choixFrequence(art.rappel, 'Comme dans Réglages (' + nomFrequence(config.rappels.frequence).toLowerCase() + ')',
+        rappel => modifierArticle(art, { rappel }, 'Rappel modifié ✓'))),
+    h('p', { class: 'petit' }, art.ajoutePar && art.ajoutePar !== config.moi ? 'Le rappel va à ' + art.ajoutePar + ', qui a ajouté cet article.'
+      : rappelsActifs() ? 'Envoyé quand un des magasins n\'a pas pu être lu automatiquement.'
+        : 'Les rappels ne sont pas activés sur ce téléphone : va dans Réglages ⚙.'),
+    h('button', { class: 'ligne-menu', onclick: () => renommerArticle(art) }, '✏️ Renommer'),
+    autres.length ? h('button', { class: 'ligne-menu', onclick: async () => {
+      const autre = await choisirArticle('Joindre à quel article ?', autres);
+      if (autre && confirm('Mettre les magasins de « ' + art.nom + ' » dans « ' + autre.nom + ' » ? L\'historique est gardé.')) joindre(art.id, autre.id);
+    } }, '🔗 Joindre à un autre article') : null,
+    h('button', { class: 'ligne-menu rouge', onclick: async () => {
+      const n = art.magasins.length;
+      if (!confirm('Supprimer « ' + art.nom + ' » de la liste' + (n > 1 ? ', avec ses ' + n + ' magasins' : '') + ' ?')) return;
+      const rep = await action('supprimer', { groupe: art.id, par: config.moi }, 'Supprimé');
+      if (rep) { donnees.articles = donnees.articles.filter(x => groupeDe(x) !== art.id); cache.set(donnees); ouvrirArticle(null); }
+    } }, '🗑️ Supprimer l\'article'));
 }
 
 function ecranDetail() {
-  const a = donnees.articles.find(x => x.id === detailId);
-  if (!a) { detailId = null; return h('span'); }
-  const fermer = () => { detailId = null; afficher(); };
-  const hist = (donnees.historique[a.id] || []).slice().sort((x, y) => String(x.date).localeCompare(String(y.date)));
-  const svg = graphique(hist, nb(a.prix));
-  const lien = lienSur(a.url);
+  const articles = regrouper(donnees.articles);
+  const art = articles.find(x => x.id === detailId);
+  if (!art) { detailId = null; return h('span'); }
+  const fermer = () => ouvrirArticle(null);
+  const { magasins, meilleur } = art;
+  const couleur = a => couleurMagasin(magasins.indexOf(a));
+  const histDe = a => donnees.historique[a.id] || [];
+  const hist = magasins.flatMap(a => histDe(a).map(p => ({ ...p, a }))).sort((x, y) => String(y.date).localeCompare(String(x.date)));
+  const bornes = magasins.flatMap(a => [nb(a.prixMin), nb(a.prixMax)]).filter(v => v !== null);
 
   return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
     h('section', { class: 'feuille' },
       h('div', { class: 'feuille-entete' },
-        h('h2', {}, a.nom || a.magasin),
+        h('h2', {}, h('button', { class: 'nom-editable', 'aria-label': 'Renommer ' + art.nom, onclick: () => renommerArticle(art) },
+          art.nom, h('span', { 'aria-hidden': 'true' }, ' ✎'))),
+        h('button', { class: 'icone', 'aria-label': 'Menu de l\'article', 'aria-expanded': String(menuOuvert),
+          onclick: () => { menuOuvert = !menuOuvert; afficher(); } }, '⋮'),
         h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
-      h('div', { class: 'grand-prix' }, argent(a.prix), ' ', variation(a)),
-      h('div', { class: 'etiquettes' }, etiquettes(a)),
-      a.statut === 'a-verifier' ? h('p', { class: 'alerte douce' },
-        (a.raison || 'Prix introuvable') + '. Ouvre l\'article puis touche « J\'ai vu le prix » pour l\'entrer toi-même.') : null,
+      menuOuvert ? menuArticle(art, articles.filter(a => a.id !== art.id)) : null,
+      h('div', { class: 'grand-prix' }, meilleur ? prixMagasin(meilleur) : '—', ' ', meilleur ? variation(meilleur) : null),
+      meilleur ? h('p', { class: 'petit sous-prix' }, (magasins.length > 1 ? 'Meilleur prix, chez ' : 'Chez ') + nomMagasin(meilleur)) : null,
       h('div', { class: 'minmax' },
-        h('div', {}, h('span', {}, 'Plus bas'), h('strong', {}, argent(a.prixMin))),
-        h('div', {}, h('span', {}, 'Plus haut'), h('strong', {}, argent(a.prixMax))),
+        h('div', {}, h('span', {}, 'Plus bas'), h('strong', {}, argent(bornes.length ? Math.min(...bornes) : null))),
+        h('div', {}, h('span', {}, 'Plus haut'), h('strong', {}, argent(bornes.length ? Math.max(...bornes) : null))),
         h('div', {}, h('span', {}, 'Changements'), h('strong', {}, String(hist.length)))),
-      svg,
-      hist.length ? h('ol', { class: 'historique' },
-        hist.slice().reverse().map(p => h('li', {},
-          h('span', {}, jour(p.date)),
+      graphique(magasins.map(a => ({ nom: nomMagasin(a), points: histDe(a), actuel: nb(a.prix),
+        vuLe: a.statut === 'ok' ? null : a.prixVuLe || a.dernierChangement }))),
+      h('div', { class: 'magasins' }, magasins.map(a => ligneMagasin(a, couleur(a), art))),
+      h('button', { class: 'secondaire large', onclick: async () => {
+        const lien = await demanderLien('Ajouter un magasin', 'Colle le lien de « ' + art.nom + ' » dans un autre magasin.');
+        if (lien) ajouter(lien, '', art.id);
+      } }, '＋ Ajouter un magasin'),
+      hist.length ? h('details', { class: 'tout-historique' },
+        h('summary', {}, 'Historique complet (' + hist.length + ')'),
+        h('ol', { class: 'historique' }, hist.map(p => h('li', {},
+          h('span', {}, h('span', { class: 'puce-magasin', style: 'background:' + couleur(p.a) }), jour(p.date) + ' · ' + nomMagasin(p.a)),
           h('strong', {}, argent(p.prix)),
           h('span', { class: 'petit' }, [p.dispo === 'rupture' ? 'rupture' : '', p.source === 'claude' ? 'lu par Claude' : '',
-            p.source === 'manuel' ? 'entré par ' + (p.par || '?') : ''].filter(Boolean).join(' · '))))) : null,
-      h('p', { class: 'petit' },
-        (a.ajoutePar ? 'Ajouté par ' + a.ajoutePar + ' le ' : 'Ajouté le ') + jour(a.ajouteLe),
-        a.derniereVerif ? ' · vérifié ' + heure(a.derniereVerif) : ''),
+            p.source === 'manuel' ? 'entré par ' + (p.par || '?') : ''].filter(Boolean).join(' · ')))))) : null,
+      h('p', { class: 'petit' }, (art.ajoutePar ? 'Ajouté par ' + art.ajoutePar + ' le ' : 'Ajouté le ') + jour(art.ajouteLe))));
+}
+
+/** Un magasin dans la fiche : sa couleur et son prix ; le toucher montre les boutons (toujours montrés s'il est seul). */
+function ligneMagasin(a, couleur, art) {
+  const seul = art.magasins.length === 1, ouvert = seul || magasinOuvert === a.id;
+  const lien = lienSur(a.url);
+  const vu = a.prixVuLe || a.dernierChangement;
+  const etat = a.statut === 'a-verifier' ? 'À vérifier' + (vu && nb(a.prix) !== null ? ' · prix vu le ' + jour(vu) : '')
+    : a.statut === 'nouveau' ? 'En attente' : 'Vu le ' + heure(a.derniereVerif);
+  return h('div', { class: 'magasin' },
+    h('button', { class: 'magasin-ligne', 'aria-expanded': String(ouvert),
+      onclick: () => { magasinOuvert = magasinOuvert === a.id ? null : a.id; afficher(); } },
+      h('span', { class: 'puce-magasin', style: 'background:' + couleur }),
+      h('span', { class: 'magasin-nom' }, nomMagasin(a),
+        h('span', { class: 'petit' + (a.statut === 'a-verifier' ? ' orange' : '') }, etat)),
+      a.dispo === 'rupture' ? h('span', { class: 'etiquette rouge' }, 'Rupture') : null,
+      h('strong', {}, prixMagasin(a)),
+      seul ? null : h('span', { class: 'fleche', 'aria-hidden': 'true' }, ouvert ? '▴' : '▾')),
+    !ouvert ? null : h('div', {},
+      a.statut === 'a-verifier' ? h('p', { class: 'alerte douce' },
+        (a.raison || 'Prix introuvable') + '. Ouvre la page puis touche « J\'ai vu le prix » pour l\'entrer toi-même.') : null,
       a.note ? h('p', { class: 'petit' }, 'Note : ' + a.note) : null,
-      h('label', { class: 'rappel-article' },
-        h('span', {}, '🔔 Me rappeler de vérifier'),
-        choixFrequence(a.rappel || '', 'Comme dans Réglages (' + nomFrequence(config.rappels.frequence).toLowerCase() + ')',
-          rappel => action('modifier', { id: a.id, rappel }, 'Rappel modifié ✓'))),
-      h('p', { class: 'petit' }, a.ajoutePar && a.ajoutePar !== config.moi ? 'Le rappel va à ' + a.ajoutePar + ', qui a ajouté cet article.'
-        : rappelsActifs() ? 'Seulement quand le prix n\'a pas pu être lu automatiquement.'
-          : 'Les rappels ne sont pas activés sur ce téléphone : va dans Réglages ⚙.'),
       h('div', { class: 'actions' },
-        lien ? h('a', { class: 'bouton principal', href: lien, target: '_blank', rel: 'noopener noreferrer' }, 'Ouvrir l\'article ↗') : null,
+        lien ? h('a', { class: 'bouton principal', href: lien, target: '_blank', rel: 'noopener noreferrer' }, 'Ouvrir chez ' + nomMagasin(a) + ' ↗') : null,
         h('button', { class: 'secondaire', onclick: async () => {
-          const prix = await demanderPrix('Prix vu sur le site', nb(a.prix), '49,99');
+          const prix = await demanderPrix('Prix vu chez ' + nomMagasin(a), nb(a.prix), '49,99');
           if (!prix) return;
           const rep = await action('enregistrerPrix', { id: a.id, prix, source: 'manuel', par: config.moi });
           if (rep) { toast('Prix enregistré : ' + argent(prix)); charger(); }
@@ -411,17 +553,13 @@ function ecranDetail() {
         h('button', { class: 'secondaire', onclick: async e => {
           e.currentTarget.disabled = true; e.currentTarget.textContent = 'Lecture…';
           const rep = await action('verifier', { id: a.id, par: config.moi });
-          if (rep) { toast(nb(rep.article.prix) && rep.article.statut === 'ok' ? 'Prix : ' + argent(rep.article.prix) : 'Prix toujours à vérifier'); charger(); }
-        } }, 'Vérifier maintenant'),
-        h('button', { class: 'secondaire', onclick: () => {
-          const nom = prompt('Nom de l\'article', a.nom || '');
-          if (nom !== null && nom.trim()) action('modifier', { id: a.id, nom: nom.trim() }, 'Renommé ✓');
-        } }, 'Renommer'),
-        h('button', { class: 'danger', onclick: async () => {
-          if (!confirm('Supprimer « ' + (a.nom || a.magasin) + ' » de la liste ?')) return;
-          const rep = await action('supprimer', { id: a.id, par: config.moi }, 'Supprimé');
-          if (rep) { donnees.articles = donnees.articles.filter(x => x.id !== a.id); cache.set(donnees); detailId = null; afficher(); }
-        } }, 'Supprimer'))));
+          if (rep) { toast(nb(rep.article.prix) && rep.article.statut === 'ok' ? 'Prix : ' + prixMagasin(rep.article) : 'Prix toujours à vérifier'); charger(); }
+        } }, 'Relire le prix'),
+        seul ? null : h('button', { class: 'danger large', onclick: async () => {
+          if (!confirm('Retirer ' + nomMagasin(a) + ' de « ' + art.nom + ' » ?')) return;
+          const rep = await action('supprimer', { id: a.id, par: config.moi }, 'Magasin retiré');
+          if (rep) { donnees.articles = donnees.articles.filter(x => x.id !== a.id); magasinOuvert = null; cache.set(donnees); afficher(); }
+        } }, 'Retirer ce magasin'))));
 }
 
 function reglageRappels() {
@@ -742,7 +880,7 @@ function contenuRecherche() {
       h('div', {}, h('span', {}, 'Meilleur'), h('strong', {}, argent(min))),
       h('div', {}, h('span', {}, 'Dernier'), h('strong', {}, argent(lignes[0].prix))),
       h('div', {}, h('span', {}, 'Pire'), h('strong', {}, argent(max)))),
-    lignes.length > 1 ? graphique(chrono.map(r => ({ date: quand(r), prix: r.prix })), null) : null,
+    lignes.length > 1 ? graphique([{ nom: 'Prix payé', points: chrono.map(r => ({ date: quand(r), prix: r.prix })), actuel: null }]) : null,
     h('ol', { class: 'historique' }, lignes.map(r => h('li', {},
       h('span', {}, jour(quand(r)) + ' · ' + (r.magasin || '?')),
       h('strong', { class: r.prix === min && min !== max ? 'meilleur' : null }, argent(r.prix)),
@@ -762,8 +900,9 @@ let rappelOuvert = '';     // notification touchée : id de l'article, ou 'tous'
 function ouvrirRappel(article) {
   if (!config.configure || !config.moi) return;
   config.onglet = 'articles';
-  fenetre = null; detailId = null;
-  if (donnees.articles.some(a => a.id === article)) detailId = article;
+  fenetre = null; detailId = null; magasinOuvert = null; menuOuvert = false;
+  const trouve = donnees.articles.find(a => a.id === article || groupeDe(a) === article);
+  if (trouve) detailId = groupeDe(trouve);
   else config.filtre = donnees.articles.some(a => a.statut === 'a-verifier') ? 'a-verifier' : 'tous';
   afficher();
 }

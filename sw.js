@@ -1,10 +1,10 @@
 // Service worker : garde l'app disponible hors ligne et reçoit ce qu'on partage depuis d'autres apps.
 // Change VERSION à chaque mise à jour publiée pour que les téléphones prennent la nouvelle version.
-const VERSION = 'prix-v7';
+const VERSION = 'prix-v8';
 const PARTAGE = 'prix-partage'; // captures reçues par « Partager », lues ensuite par app.js
 const FICHIERS = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/app.js', 'js/api.js', 'js/graphique.js', 'js/epicerie.js', 'js/lecture.js', 'js/qrcode.js', 'js/rappels.js',
+  'js/app.js', 'js/api.js', 'js/graphique.js', 'js/epicerie.js', 'js/lecture.js', 'js/qrcode.js', 'js/rappels.js', 'js/articles.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge.png'
 ];
 
