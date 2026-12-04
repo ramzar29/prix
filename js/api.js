@@ -20,8 +20,11 @@ export const config = {
   // Liste d'épicerie lue dans les captures : { semaine, enregistree, lignes: [{ magasin, article, prix, texte }] }
   get brouillon() { return lireLS('brouillon'); },
   set brouillon(v) { ecrireLS('brouillon', v); },
+  // Rappels de ce téléphone : { endpoint ('' = désactivés), frequence, heure }
+  get rappels() { return { endpoint: '', frequence: '7', heure: 18, ...lireLS('rappels', {}) }; },
+  set rappels(v) { ecrireLS('rappels', v); },
   enregistrer(api, jeton) { ecrireLS('api', api); ecrireLS('jeton', jeton); },
-  oublier() { ['api', 'jeton', 'moi', 'cache', 'attente'].forEach(k => ecrireLS(k, null)); },
+  oublier() { ['api', 'jeton', 'moi', 'cache', 'attente', 'rappels'].forEach(k => ecrireLS(k, null)); },
   get configure() { return !!(this.api && this.jeton); }
 };
 
@@ -37,13 +40,13 @@ export const attente = {
   retirer(url) { ecrireLS('attente', this.get().filter(o => o.url !== url)); }
 };
 
-export async function appeler(action, donnees = {}, api = config.api, jeton = config.jeton) {
+export async function appeler(action, donnees = {}, api = config.api, jeton = config.jeton, options = {}) {
   if (!api || !jeton) throw new Error('non-configure');
   const rep = await fetch(api, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ jeton, action, ...donnees }),
-    redirect: 'follow'
+    redirect: 'follow', ...options
   });
   if (!rep.ok) throw new Error('HTTP ' + rep.status);
   const json = await rep.json();

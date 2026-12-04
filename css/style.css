@@ -220,3 +220,19 @@ input[type=search] {
 
 .ligne-reglage.empile { flex-direction: column; align-items: stretch; }
 .deux-boutons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* Rappels et fenêtre de prix */
+select {
+  font: inherit; max-width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--ligne); border-radius: 12px;
+  background: var(--surface); color: var(--texte);
+}
+.rappel-article { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; margin-top: 10px; }
+.rappel-article span { font-weight: 600; }
+.rappel-article + .petit { margin: 4px 0 0; }
+.fond.haut { z-index: 12; align-items: flex-start; padding: calc(60px + env(safe-area-inset-top)) 16px 0; }
+.fenetre-prix { max-width: 400px; border-radius: 18px; padding: 16px; display: grid; gap: 12px; }
+.fenetre-prix h2 { margin: 0; font-size: 18px; }
+.fenetre-prix .alerte { margin: 0; }
+.ligne-prix { display: flex; align-items: center; gap: 10px; font-size: 28px; font-weight: 700; }
+input.champ-prix { flex: 1; min-width: 0; font-size: 28px; font-weight: 700; text-align: right; }
+[hidden] { display: none !important; }

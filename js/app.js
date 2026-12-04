@@ -3,9 +3,10 @@ import { config, cache, attente, appeler, lienInvitation, lireInvitation, extrai
 import qrcode from './qrcode.js';
 import { graphique } from './graphique.js';
 import { lireImage } from './lecture.js';
+import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 import { analyserCapture, fusionner, comparer, rechercher, groupes, semaineDe, nettoyerNom, cle } from './epicerie.js';
 
-const VERSION_APP = 'Prix · v6';
+const VERSION_APP = 'Prix · v7';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [], ...(cache.get() || {}) };
@@ -17,6 +18,8 @@ let erreur = null;
 let detailId = null;      // article ouvert
 let fenetre = null;       // 'reglages' | 'qr' | null
 let partage = null;       // lien reçu par « Partager »
+let ajoutEnCours = false;
+let rappelsOccupes = false; // activation ou essai des notifications en cours
 let saisie = '';          // texte de la case « lien » (gardé entre deux affichages)
 
 // ------------------------------------------------------------------ outils
@@ -67,8 +70,50 @@ function messageErreur(e) {
   if (m === 'jeton-invalide') return 'Code d\'accès refusé : redemande le lien d\'invitation.';
   if (m === 'lien-invalide') return 'Ce n\'est pas un lien d\'article valide.';
   if (m === 'article-introuvable') return 'Cet article a été supprimé.';
+  if (m === 'permission-refusee') return 'Notifications refusées. Dans Android : Paramètres › Applications › Prix › Notifications, puis réessaie.';
+  if (m === 'rappels-inactifs') return 'Ce téléphone n\'est plus inscrit : désactive les rappels, puis réactive-les.';
+  if (m === 'app-pas-prete') return 'L\'app n\'est pas prête : ferme-la complètement, rouvre-la, puis réessaie.';
+  if (/push service|Registration failed/i.test(m)) return 'Le service de notifications de Chrome ne répond pas. Réessaie plus tard.';
+  if (/^envoi-refuse/.test(m)) return 'L\'envoi a échoué : ' + m.replace('envoi-refuse ', '');
   if (/Failed to fetch|NetworkError|HTTP/.test(m)) return 'Pas de connexion au serveur.';
   return 'Erreur : ' + m;
+}
+
+/** Petite fenêtre pour entrer un prix avec le clavier de chiffres (prompt() ne permet pas de choisir le clavier). */
+function demanderPrix(titre, valeur, exemple) {
+  return new Promise(fini => {
+    const fermer = v => { fond.remove(); fini(v); };
+    const champ = h('input', { type: 'text', inputmode: 'decimal', enterkeyhint: 'done', autocomplete: 'off', class: 'champ-prix',
+      placeholder: exemple, 'aria-label': titre });
+    champ.value = valeur > 0 ? Number(valeur).toFixed(2).replace('.', ',') : '';
+    const probleme = h('p', { class: 'alerte', role: 'alert', hidden: true }, 'Prix non compris. Écris par exemple ' + exemple);
+    const fond = h('div', { class: 'fond haut', onclick: e => { if (e.target === fond) fermer(null); },
+      onkeydown: e => { if (e.key === 'Escape') { e.stopPropagation(); fermer(null); } } },
+      h('form', { class: 'feuille fenetre-prix', role: 'dialog', 'aria-modal': 'true', novalidate: true, onsubmit: e => {
+        e.preventDefault();
+        const prix = lirePrix(champ.value);
+        if (prix) fermer(prix); else { probleme.hidden = false; champ.focus(); }
+      } },
+        h('h2', {}, titre),
+        h('div', { class: 'ligne-prix' }, champ, h('span', { 'aria-hidden': 'true' }, '$')),
+        probleme,
+        h('div', { class: 'deux-boutons' },
+          h('button', { type: 'button', class: 'secondaire', onclick: () => fermer(null) }, 'Annuler'),
+          h('button', { type: 'submit', class: 'principal' }, 'Enregistrer'))));
+    document.body.append(fond);
+    champ.focus();
+    champ.select();
+  });
+}
+
+/** Liste déroulante des fréquences de rappel. defaut : texte du choix « comme dans Réglages » (facultatif). */
+function choixFrequence(valeur, defaut, onchange) {
+  const options = liste => liste.map(([v, t]) => h('option', { value: v }, t));
+  const s = h('select', { 'aria-label': 'Fréquence des rappels', onchange: () => onchange(s.value) },
+    defaut ? h('option', { value: '' }, defaut) : null, options(FREQUENCES),
+    h('optgroup', { label: 'Un jour précis' }, options(JOURS)));
+  s.value = valeur;
+  return s;
 }
 
 // ------------------------------------------------------------------ données
@@ -217,6 +262,7 @@ function ecranPrenom() {
     config.moi = nom;
     afficher();
     await action('ajouterUtilisateur', { nom });
+    if (rappelsActifs()) enregistrerRappels().catch(() => {});
     if (partage) { const p = partage; partage = null; ajouter(p.url, p.nom); }
   };
   return h('main', { class: 'accueil' },
@@ -230,13 +276,22 @@ function ecranPrenom() {
 }
 
 function ecranPrincipal() {
-  const champ = h('input', { id: 'champ-lien', type: 'url', inputmode: 'url', placeholder: 'Colle le lien d\'un article', autocomplete: 'off',
-    oninput: e => { saisie = e.target.value; },
+  const champ = h('input', { id: 'champ-lien', type: 'url', inputmode: 'url', placeholder: 'Colle le lien d\'un article', autocomplete: 'off', enterkeyhint: 'done',
+    // Lien collé d'un coup (menu « Coller » ou presse-papiers du clavier) : ajouté tout de suite. Tapé à la main : Entrée.
+    oninput: e => {
+      const colle = e.target.value.length - saisie.length > 11 || e.inputType === 'insertFromPaste';
+      saisie = e.target.value;
+      if (colle && extraireLien(saisie)) valider();
+    },
     onkeydown: e => { if (e.key === 'Enter') valider(); } });
   champ.value = saisie;
   const valider = async () => {
-    const valeur = champ.value;
-    if (await ajouter(valeur)) { saisie = ''; const c = document.getElementById('champ-lien'); if (c) c.value = ''; }
+    if (ajoutEnCours) return;
+    ajoutEnCours = true;
+    saisie = champ.value;
+    try {
+      if (await ajouter(saisie)) { saisie = ''; const c = document.getElementById('champ-lien'); if (c) c.value = ''; }
+    } finally { ajoutEnCours = false; }
   };
   const coller = async () => {
     try {
@@ -264,8 +319,8 @@ function ecranPrincipal() {
       h('div', { class: 'ajout' },
         champ,
         h('div', { class: 'ajout-boutons' },
-          navigator.clipboard && navigator.clipboard.readText ? h('button', { class: 'secondaire', onclick: coller }, '📋 Coller') : null,
-          h('button', { class: 'principal', onclick: valider }, 'Ajouter'))),
+          navigator.clipboard && navigator.clipboard.readText ? h('button', { class: 'principal', onclick: coller }, '📋 Coller')
+            : h('button', { class: 'principal', onclick: valider }, 'Ajouter'))),
       erreur ? h('p', { class: 'alerte' }, erreur) : null,
       h('div', { class: 'puces filtres' },
         puce('tous', 'Tous (' + donnees.articles.length + ')'),
@@ -338,13 +393,18 @@ function ecranDetail() {
         (a.ajoutePar ? 'Ajouté par ' + a.ajoutePar + ' le ' : 'Ajouté le ') + jour(a.ajouteLe),
         a.derniereVerif ? ' · vérifié ' + heure(a.derniereVerif) : ''),
       a.note ? h('p', { class: 'petit' }, 'Note : ' + a.note) : null,
+      h('label', { class: 'rappel-article' },
+        h('span', {}, '🔔 Me rappeler de vérifier'),
+        choixFrequence(a.rappel || '', 'Comme dans Réglages (' + nomFrequence(config.rappels.frequence).toLowerCase() + ')',
+          rappel => action('modifier', { id: a.id, rappel }, 'Rappel modifié ✓'))),
+      h('p', { class: 'petit' }, a.ajoutePar && a.ajoutePar !== config.moi ? 'Le rappel va à ' + a.ajoutePar + ', qui a ajouté cet article.'
+        : rappelsActifs() ? 'Seulement quand le prix n\'a pas pu être lu automatiquement.'
+          : 'Les rappels ne sont pas activés sur ce téléphone : va dans Réglages ⚙.'),
       h('div', { class: 'actions' },
         lien ? h('a', { class: 'bouton principal', href: lien, target: '_blank', rel: 'noopener noreferrer' }, 'Ouvrir l\'article ↗') : null,
         h('button', { class: 'secondaire', onclick: async () => {
-          const texte = prompt('Prix vu sur le site (ex. 49,99)', nb(a.prix) ? String(nb(a.prix)).replace('.', ',') : '');
-          if (texte === null) return;
-          const prix = lirePrix(texte);
-          if (!prix) { toast('Prix non compris. Écris par exemple 49,99'); return; }
+          const prix = await demanderPrix('Prix vu sur le site', nb(a.prix), '49,99');
+          if (!prix) return;
           const rep = await action('enregistrerPrix', { id: a.id, prix, source: 'manuel', par: config.moi });
           if (rep) { toast('Prix enregistré : ' + argent(prix)); charger(); }
         } }, '✏️ J\'ai vu le prix'),
@@ -362,6 +422,40 @@ function ecranDetail() {
           const rep = await action('supprimer', { id: a.id, par: config.moi }, 'Supprimé');
           if (rep) { donnees.articles = donnees.articles.filter(x => x.id !== a.id); cache.set(donnees); detailId = null; afficher(); }
         } }, 'Supprimer'))));
+}
+
+function reglageRappels() {
+  const titre = texte => h('div', {}, h('strong', {}, '🔔 Rappels'), h('div', { class: 'petit' }, texte));
+  if (!rappelsPossibles()) return h('div', { class: 'ligne-reglage' }, titre('Ce navigateur ne permet pas les notifications. Installe l\'app depuis Chrome.'));
+  const faire = async (travail, succes) => {
+    if (rappelsOccupes) return;
+    rappelsOccupes = true; afficher();
+    try { await travail(); if (succes) toast(succes); } catch (e) { toast(messageErreur(e), 7000); }
+    rappelsOccupes = false; afficher();
+  };
+  const r = config.rappels;
+  if (!rappelsActifs()) {
+    return h('div', { class: 'ligne-reglage empile' },
+      titre('Reçois une notification quand un prix n\'a pas pu être lu automatiquement et qu\'il faut aller le voir.'),
+      h('button', { class: 'principal', disabled: rappelsOccupes, onclick: () => faire(activerRappels, 'Rappels activés ✓') },
+        rappelsOccupes ? 'Activation…' : 'Activer les rappels'));
+  }
+  const heures = h('select', { disabled: rappelsOccupes, onchange: () => faire(() => enregistrerRappels({ heure: Number(heures.value) }), 'Heure enregistrée ✓') },
+    Array.from({ length: 17 }, (_, i) => h('option', { value: i + 6 }, (i + 6) + ' h')));
+  heures.value = r.heure;
+  const frequence = choixFrequence(r.frequence, null, f => faire(() => enregistrerRappels({ frequence: f }), 'Fréquence enregistrée ✓'));
+  frequence.disabled = rappelsOccupes;
+  return h('div', { class: 'ligne-reglage empile' },
+    titre('Activés sur ce téléphone, pour les articles ajoutés par ' + config.moi + '. Au plus une notification par jour.'),
+    h('label', { class: 'rappel-article' }, h('span', {}, 'Fréquence'), frequence),
+    h('label', { class: 'rappel-article' }, h('span', {}, 'Heure'), heures),
+    h('div', { class: 'petit' }, 'Chaque article peut avoir sa propre fréquence : ouvre l\'article pour la changer.'),
+    h('div', { class: 'boutons-colonne' },
+      h('button', { class: 'principal', disabled: rappelsOccupes, onclick: () => {
+        toast('Ferme l\'app maintenant : la notification arrive dans environ 10 secondes.', 10000);
+        faire(() => testerRappels(10), 'Notification envoyée ✓');
+      } }, rappelsOccupes ? 'Un instant…' : '🔔 Tester les notifications'),
+      h('button', { class: 'secondaire', disabled: rappelsOccupes, onclick: () => faire(desactiverRappels, 'Rappels désactivés') }, 'Désactiver les rappels')));
 }
 
 function ecranReglages() {
@@ -387,11 +481,12 @@ function ecranReglages() {
         h('div', { class: 'deux-boutons' },
           h('button', { class: 'principal', onclick: inviter }, 'Partager le lien'),
           h('button', { class: 'secondaire', onclick: () => { fenetre = 'qr'; afficher(); } }, 'Code QR'))),
+      reglageRappels(),
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Vérification automatique'), h('div', { class: 'petit' }, 'Chaque jour vers 5 h et 13 h. Les articles « À vérifier » (souvent Amazon) : demande à Claude « vérifie les prix ».'))),
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Déconnecter ce téléphone'), h('div', { class: 'petit' }, 'Il faudra rouvrir le lien d\'invitation.')),
-        h('button', { class: 'danger', onclick: () => { if (confirm('Déconnecter ce téléphone ?')) { config.oublier(); donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [] }; fenetre = null; afficher(); } } }, 'Déconnecter')),
+        h('button', { class: 'danger', onclick: async () => { if (confirm('Déconnecter ce téléphone ?')) { if (config.rappels.endpoint) await desactiverRappels().catch(() => {}); config.oublier(); donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [] }; fenetre = null; afficher(); } } }, 'Déconnecter')),
       h('p', { class: 'pied' }, VERSION_APP)));
 }
 
@@ -474,15 +569,13 @@ function choisirCaptures() {
   champ.click();
 }
 
-function modifierLigne(index, champ) {
+async function modifierLigne(index, champ) {
   const b = brouillon();
   const l = b.lignes[index];
   if (!l) return;
   if (champ === 'prix') {
-    const texte = prompt('Prix pour 1 unité (ex. 2,88)', l.prix > 0 ? String(l.prix).replace('.', ',') : '');
-    if (texte === null) return;
-    const prix = lirePrix(texte);
-    if (!prix) { toast('Prix non compris. Écris par exemple 2,88'); return; }
+    const prix = await demanderPrix('Prix pour 1 unité', l.prix, '2,88');
+    if (!prix) return;
     l.prix = prix;
   } else {
     const nom = prompt('Nom de l\'article', l.article);
@@ -663,6 +756,18 @@ function contenuRecherche() {
 
 // ------------------------------------------------------------------ démarrage
 
+let rappelOuvert = '';     // notification touchée : id de l'article, ou 'tous'
+
+/** Notification touchée : ouvre l'article, ou la liste « À vérifier » s'il y en a plusieurs. */
+function ouvrirRappel(article) {
+  if (!config.configure || !config.moi) return;
+  config.onglet = 'articles';
+  fenetre = null; detailId = null;
+  if (donnees.articles.some(a => a.id === article)) detailId = article;
+  else config.filtre = donnees.articles.some(a => a.statut === 'a-verifier') ? 'a-verifier' : 'tous';
+  afficher();
+}
+
 let imagesPartagees = 0;   // nombre de captures reçues par « Partager » (gardées par sw.js)
 
 /** Récupère les captures déposées par le service worker (partage d'images depuis Flipp / Galerie). */
@@ -684,6 +789,7 @@ function lireDemarrage() {
   const inv = lireInvitation(location.hash);
   const params = new URLSearchParams(location.search);
   imagesPartagees = Number(params.get('images')) || 0;
+  rappelOuvert = params.get('rappel') || '';
   const lien = extraireLien(params.get('lien'), params.get('texte'), params.get('titre'));
   if (lien) {
     const titre = (params.get('titre') || '').trim();
@@ -697,7 +803,12 @@ function lireDemarrage() {
 async function demarrer() {
   const inv = lireDemarrage();
   afficher();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+    navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.rappel) ouvrirRappel(e.data.article); });
+  }
   if (inv) await connecter(inv);
+  if (rappelOuvert) ouvrirRappel(rappelOuvert);
   if (config.configure) await charger();
   if (partage && config.configure && config.moi) { const p = partage; partage = null; ajouter(p.url, p.nom); }
   else if (partage && !config.configure) toast('Ouvre d\'abord le lien d\'invitation, puis partage l\'article de nouveau.', 6000);
@@ -711,9 +822,8 @@ async function demarrer() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') charger(); });
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && (detailId || fenetre)) { detailId = null; fenetre = null; afficher(); } });
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
-  }
+  // Chrome change parfois l'adresse du téléphone : on la renvoie au serveur à chaque ouverture.
+  if (config.configure && config.moi && rappelsActifs()) enregistrerRappels().catch(() => {});
 }
 
 demarrer();

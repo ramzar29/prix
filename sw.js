@@ -1,11 +1,11 @@
 // Service worker : garde l'app disponible hors ligne et reçoit ce qu'on partage depuis d'autres apps.
 // Change VERSION à chaque mise à jour publiée pour que les téléphones prennent la nouvelle version.
-const VERSION = 'prix-v6';
+const VERSION = 'prix-v7';
 const PARTAGE = 'prix-partage'; // captures reçues par « Partager », lues ensuite par app.js
 const FICHIERS = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/app.js', 'js/api.js', 'js/graphique.js', 'js/epicerie.js', 'js/lecture.js', 'js/qrcode.js',
-  'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'
+  'js/app.js', 'js/api.js', 'js/graphique.js', 'js/epicerie.js', 'js/lecture.js', 'js/qrcode.js', 'js/rappels.js',
+  'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/badge.png'
 ];
 
 self.addEventListener('install', e => {
@@ -42,6 +42,33 @@ async function recevoirPartage(requete) {
   } catch { /* partage illisible : on ouvre simplement l'app */ }
   return Response.redirect(accueil.href, 303);
 }
+
+/** Rappel envoyé par le script Google : { titre, corps, article, essai }. */
+self.addEventListener('push', e => {
+  let m = {};
+  try { m = e.data.json(); } catch { /* message illisible : texte général */ }
+  e.waitUntil(self.registration.showNotification(m.titre || 'Prix à vérifier', {
+    body: m.corps || 'Ouvre l\'app pour voir les articles.', icon: 'icons/icon-192.png', badge: 'icons/badge.png', lang: 'fr-CA',
+    tag: m.essai ? 'prix-essai' : 'prix-rappel', renotify: true, data: { article: m.article || '', essai: !!m.essai }
+  }));
+});
+
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const { article, essai } = e.notification.data || {};
+  e.waitUntil((async () => {
+    const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const page = pages.find(p => p.url.startsWith(self.registration.scope));
+    if (page) {
+      await page.focus().catch(() => {});
+      if (!essai) page.postMessage({ rappel: true, article });
+      return;
+    }
+    const url = new URL('./', self.registration.scope);
+    if (!essai) url.searchParams.set('rappel', article || 'tous');
+    await self.clients.openWindow(url.href);
+  })());
+});
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
