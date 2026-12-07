@@ -7,7 +7,7 @@ import { lireImage } from './lecture.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 import { analyserCapture, fusionner, comparer, rechercher, groupes, semaineDe, nettoyerNom, cle } from './epicerie.js';
 
-const VERSION_APP = 'Prix · v8';
+const VERSION_APP = 'Prix · v9';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [], ...(cache.get() || {}) };
@@ -242,7 +242,27 @@ function afficher() {
     }
   }
   if (idFocus && !detailId && !fenetre) document.getElementById(idFocus)?.focus();
+  synchroniserRetour();
 }
+
+// Bouton Retour du téléphone : une fiche ouverte (article, réglages, QR) laisse une étape dans
+// l'historique ; Retour la retire et ferme la fiche, comme le ✕. Fermée autrement, on retire l'étape.
+let etapeRetour = false;   // notre étape est dans l'historique
+let ignorerRetour = false; // le prochain popstate vient de notre history.back()
+function synchroniserRetour() {
+  const ouverte = !!(detailId || fenetre);
+  if (ouverte && !etapeRetour) { history.pushState({ feuille: true }, ''); etapeRetour = true; }
+  else if (!ouverte && etapeRetour) { etapeRetour = false; ignorerRetour = true; history.back(); }
+}
+window.addEventListener('popstate', () => {
+  if (ignorerRetour) { ignorerRetour = false; return; }
+  if (!etapeRetour) return;
+  etapeRetour = false;
+  if (fenetre === 'qr') fenetre = 'reglages';
+  else if (fenetre) fenetre = null;
+  else { detailId = null; magasinOuvert = null; menuOuvert = false; }
+  afficher();
+});
 
 function entete(titre) {
   return h('header', { class: 'entete' },
