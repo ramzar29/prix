@@ -7,7 +7,7 @@ import { lireImage } from './lecture.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 import { analyserCapture, fusionner, comparer, rechercher, groupes, semaineDe, nettoyerNom, cle } from './epicerie.js';
 
-const VERSION_APP = 'Prix · v9';
+const VERSION_APP = 'Prix · v10';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [], ...(cache.get() || {}) };
@@ -130,7 +130,7 @@ async function charger() {
     await envoyerEnAttente();
     const rep = await appeler('liste');
     donnees = { articles: rep.articles, historique: rep.historique, utilisateurs: rep.utilisateurs, heure: rep.heure,
-      epicerie: rep.epicerie || [], exclusions: rep.exclusions || [] };
+      epicerie: rep.epicerie || [], exclusions: rep.exclusions || [], heures: rep.heures || donnees.heures };
     cache.set(donnees);
     erreur = null;
   } catch (e) {
@@ -616,6 +616,37 @@ function reglageRappels() {
       h('button', { class: 'secondaire', disabled: rappelsOccupes, onclick: () => faire(desactiverRappels, 'Rappels désactivés') }, 'Désactiver les rappels')));
 }
 
+let heuresOccupees = false; // enregistrement des heures de vérification en cours
+
+/** Heures de la vérification automatique (communes à tous : enregistrées sur le serveur). */
+function reglageVerification() {
+  const heures = Array.isArray(donnees.heures) && donnees.heures.length ? donnees.heures : [5, 13];
+  const MAX = 4;
+  const enregistrer = async liste => {
+    if (heuresOccupees) return;
+    if (!liste.length) { toast('Garde au moins une heure.'); return; }
+    heuresOccupees = true; afficher();
+    try {
+      const rep = await appeler('heures', { heures: liste });
+      donnees.heures = rep.heures; cache.set(donnees);
+      toast('Heures enregistrées ✓');
+    } catch (e) { toast(messageErreur(e), 7000); }
+    heuresOccupees = false; afficher();
+  };
+  const ajout = h('select', { class: 'puce', 'aria-label': 'Ajouter une heure', disabled: heuresOccupees,
+    onchange: () => { const v = Number(ajout.value); if (ajout.value !== '') enregistrer([...heures, v].sort((a, b) => a - b)); } },
+    h('option', { value: '' }, '+ Ajouter'),
+    ...Array.from({ length: 24 }, (_, i) => i).filter(i => !heures.includes(i)).map(i => h('option', { value: i }, i + ' h')));
+  return h('div', { class: 'ligne-reglage empile' },
+    h('div', {}, h('strong', {}, 'Vérification automatique'),
+      h('div', { class: 'petit' }, 'Chaque jour vers ces heures (Google la lance dans l\'heure qui suit : 5 h → entre 5 h et 6 h). Réglage commun à toute la famille. Les articles « À vérifier » (souvent Amazon) : demande à Claude « vérifie les prix ».')),
+    h('div', { class: 'puces' },
+      ...heures.map(hr => h('button', { class: 'puce active', disabled: heuresOccupees, 'aria-label': 'Retirer ' + hr + ' h',
+        onclick: () => enregistrer(heures.filter(x => x !== hr)) }, hr + ' h ✕')),
+      heures.length < MAX ? ajout : null,
+      heuresOccupees ? h('span', { class: 'petit' }, 'Enregistrement…') : null));
+}
+
 function ecranReglages() {
   const fermer = () => { fenetre = null; afficher(); };
   const inviter = async () => {
@@ -640,8 +671,7 @@ function ecranReglages() {
           h('button', { class: 'principal', onclick: inviter }, 'Partager le lien'),
           h('button', { class: 'secondaire', onclick: () => { fenetre = 'qr'; afficher(); } }, 'Code QR'))),
       reglageRappels(),
-      h('div', { class: 'ligne-reglage' },
-        h('div', {}, h('strong', {}, 'Vérification automatique'), h('div', { class: 'petit' }, 'Chaque jour vers 5 h et 13 h. Les articles « À vérifier » (souvent Amazon) : demande à Claude « vérifie les prix ».'))),
+      reglageVerification(),
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Déconnecter ce téléphone'), h('div', { class: 'petit' }, 'Il faudra rouvrir le lien d\'invitation.')),
         h('button', { class: 'danger', onclick: async () => { if (confirm('Déconnecter ce téléphone ?')) { if (config.rappels.endpoint) await desactiverRappels().catch(() => {}); config.oublier(); donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [] }; fenetre = null; afficher(); } } }, 'Déconnecter')),
