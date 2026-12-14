@@ -15,6 +15,12 @@ export const config = {
   set moi(v) { ecrireLS('moi', v); },
   get filtre() { return lireLS('filtre', 'tous'); },
   set filtre(v) { ecrireLS('filtre', v); },
+  // « Comment ça marche » à chaque ouverture (case « Afficher à l'ouverture »)
+  get aideOuverture() { return lireLS('aideOuverture', true) !== false; },
+  set aideOuverture(v) { ecrireLS('aideOuverture', !!v); },
+  // Fenêtre « Installer l'app sur le bureau » déjà montrée une fois sur ce téléphone
+  get installProposee() { return lireLS('installProposee', false) === true; },
+  set installProposee(v) { ecrireLS('installProposee', !!v); },
   // Rappels de ce téléphone : { endpoint ('' = désactivés), frequence, heure }
   get rappels() { return { endpoint: '', frequence: '7', heure: 18, ...lireLS('rappels', {}) }; },
   set rappels(v) { ecrireLS('rappels', v); },

@@ -1,6 +1,6 @@
 // Service worker : garde l'app disponible hors ligne et reçoit ce qu'on partage depuis d'autres apps.
 // Change VERSION à chaque mise à jour publiée pour que les téléphones prennent la nouvelle version.
-const VERSION = 'prix-v13';
+const VERSION = 'prix-v14';
 const FICHIERS = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/app.js', 'js/api.js', 'js/graphique.js', 'js/qrcode.js', 'js/rappels.js', 'js/articles.js',

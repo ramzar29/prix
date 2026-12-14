@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v13';
+const VERSION_APP = 'Prix · v14';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -14,7 +14,9 @@ let erreur = null;
 let detailId = null;      // article ouvert (id du groupe de magasins)
 let magasinOuvert = null; // magasin déplié dans l'article ouvert
 let menuOuvert = false;   // menu ⋮ de l'article ouvert
-let fenetre = null;       // 'reglages' | 'aide' | 'qr' (inviter dans ma liste) | 'qr-app' (partager l'app) | null
+let fenetre = null;       // 'reglages' | 'aide' | 'installer' | 'qr' (inviter dans ma liste) | 'qr-app' (partager l'app) | null
+let retourAide = null;    // fenêtre où revient « Comment ça marche » : 'reglages', ou null (ouverte au lancement)
+let aideEnAttente = false; // montrer l'aide quand la fenêtre d'installation se ferme
 let partage = null;       // lien reçu par « Partager »
 let creation = null;      // lien « Partager l'app » ouvert : { u, c } -> écran « Crée ta liste »
 let ajoutEnCours = false;
@@ -127,7 +129,12 @@ function choixFrequence(valeur, defaut, onchange) {
 // Chrome (Android) donne cet événement quand l'app peut être installée : on le garde pour le bouton.
 let invitationInstaller = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); invitationInstaller = e; });
-window.addEventListener('appinstalled', () => { invitationInstaller = null; toast('App installée sur le bureau ✓'); afficher(); });
+window.addEventListener('appinstalled', () => {
+  invitationInstaller = null;
+  toast('App installée sur le bureau ✓');
+  if (fenetre === 'installer') fenetre = fenetreApres('installer');
+  afficher();
+});
 
 const appInstallee = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches ||
   navigator.standalone === true;
@@ -255,6 +262,7 @@ function afficher() {
     if (detailId) racine.append(ecranDetail());
     if (fenetre === 'reglages') racine.append(ecranReglages());
     if (fenetre === 'aide') racine.append(ecranAide());
+    if (fenetre === 'installer') racine.append(ecranInstaller());
     if (fenetre === 'qr') racine.append(ecranQR(lienInvitation(), 'Inviter dans ma liste'));
     if (fenetre === 'qr-app') racine.append(ecranQR(lienPartageApp(donnees.codePartage), 'Partager l\'app'));
   }
@@ -286,8 +294,7 @@ window.addEventListener('popstate', () => {
   if (ignorerRetour) { ignorerRetour = false; return; }
   if (!etapeRetour) return;
   etapeRetour = false;
-  if (fenetre === 'qr' || fenetre === 'qr-app' || fenetre === 'aide') fenetre = 'reglages';
-  else if (fenetre) fenetre = null;
+  if (fenetre) fenetre = fenetreApres(fenetre);
   else { detailId = null; magasinOuvert = null; menuOuvert = false; }
   afficher();
 });
@@ -310,8 +317,7 @@ function ecranConfiguration() {
       const inv = lireInvitation(champ.value);
       if (!inv) { toast('Lien d\'invitation non reconnu.'); return; }
       connecter(inv);
-    } }, 'Continuer'),
-    boutonInstaller());
+    } }, 'Continuer'));
 }
 
 async function connecter(inv) {
@@ -344,6 +350,7 @@ function ecranCreation() {
       donnees = { articles: [], historique: {}, utilisateurs: [p], heure: null, principale: false, nomListe: rep.nom };
       cache.set(donnees);
       toast('Ta liste « ' + rep.nom + ' » est prête ✓', 5000);
+      fenetresOuverture();
       afficher();
       charger();
     } catch (e) {
@@ -355,8 +362,7 @@ function ecranCreation() {
     h('div', { class: 'logo' }, '$↓'),
     h('h1', {}, 'Crée ta liste'),
     h('p', {}, 'Suis le prix des articles qui t\'intéressent. Ta liste est à toi : les autres ne la voient pas.'),
-    nom, prenom, bouton,
-    boutonInstaller());
+    nom, prenom, bouton);
 }
 
 function ecranPrenom() {
@@ -365,6 +371,7 @@ function ecranPrenom() {
     nom = String(nom || '').trim();
     if (!nom) { toast('Écris ton prénom.'); return; }
     config.moi = nom;
+    if (!partage) fenetresOuverture();
     afficher();
     await action('ajouterUtilisateur', { nom });
     if (rappelsActifs()) enregistrerRappels().catch(() => {});
@@ -377,8 +384,7 @@ function ecranPrenom() {
     donnees.utilisateurs.length ? h('div', { class: 'puces' },
       donnees.utilisateurs.map(u => h('button', { class: 'puce', onclick: () => choisir(u) }, u))) : null,
     champ,
-    h('button', { class: 'principal', onclick: () => choisir(champ.value) }, 'C\'est moi'),
-    boutonInstaller());
+    h('button', { class: 'principal', onclick: () => choisir(champ.value) }, 'C\'est moi'));
 }
 
 function ecranPrincipal() {
@@ -437,8 +443,7 @@ function ecranPrincipal() {
       liste.length === 0 && !enAttente.length
         ? h('div', { class: 'vide' },
           h('p', {}, articles.length ? 'Aucun article dans ce filtre.' : 'Aucun article pour l\'instant.'),
-          donnees.articles.length ? null : h('p', { class: 'petit' }, 'Astuce : dans Amazon ou Chrome, touche « Partager » puis « Prix » pour ajouter un article directement.'),
-          donnees.articles.length ? null : boutonInstaller())
+          donnees.articles.length ? null : h('p', { class: 'petit' }, 'Astuce : dans Amazon ou Chrome, touche « Partager » puis « Prix » pour ajouter un article directement.'))
         : liste.map(carte),
       h('p', { class: 'pied' }, donnees.heure ? 'Mis à jour ' + heure(donnees.heure) : '')));
 }
@@ -762,7 +767,7 @@ function ecranReglages() {
       appInstallee() ? null : h('div', { class: 'ligne-reglage empile' },
         h('div', {}, h('strong', {}, 'Installer l\'app'), h('div', { class: 'petit' }, 'Ajoute l\'icône Prix sur le bureau du téléphone : l\'app s\'ouvre alors comme une vraie app.')),
         boutonInstaller('principal')),
-      h('button', { class: 'ligne-reglage ligne-aide', onclick: () => { fenetre = 'aide'; afficher(); } },
+      h('button', { class: 'ligne-reglage ligne-aide', onclick: () => { retourAide = 'reglages'; fenetre = 'aide'; afficher(); } },
         h('strong', {}, '❓ Comment ça marche'), h('span', { 'aria-hidden': 'true' }, '›')),
       donnees.principale === false && donnees.nomListe ? h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Ma liste'), h('div', { class: 'petit' }, donnees.nomListe))) : null,
@@ -787,7 +792,7 @@ function ecranReglages() {
 
 /** « Comment ça marche » : résumé des fonctions, une section dépliée à la fois. */
 function ecranAide() {
-  const fermer = () => { fenetre = 'reglages'; afficher(); };
+  const fermer = () => { fenetre = fenetreApres('aide'); afficher(); };
   const principale = donnees.principale !== false;
   const heures = (Array.isArray(donnees.heures) && donnees.heures.length ? donnees.heures : [5, 13])
     .map(x => x + ' h').join(', ').replace(/, ([^,]*)$/, ' et $1');
@@ -833,10 +838,54 @@ function ecranAide() {
         principale ? 'Réglages › Listes créées : vois les listes des autres, retire-en une, ou crée un nouveau lien de partage.' : null,
         'Un lien peut aussi être montré en code QR à scanner avec l\'appareil photo.'),
       section('📱 Installer l\'app',
-        'Touche « 📲 Installer l\'app sur le bureau » (dans Réglages, quand l\'app est ouverte dans Chrome) : l\'icône Prix apparaît sur le bureau.',
+        'Réglages › Installer l\'app › « 📲 Installer l\'app sur le bureau » (quand l\'app est ouverte dans Chrome) : l\'icône Prix apparaît sur le bureau.',
         'Sinon, dans Chrome : menu ⋮ › « Ajouter à l\'écran d\'accueil ».',
         'Après une mise à jour : ferme complètement l\'app puis rouvre-la. La version est écrite en bas des Réglages.'),
-      h('button', { class: 'secondaire large', onclick: fermer }, 'Retour')));
+      h('label', { class: 'case-aide' },
+        h('input', { type: 'checkbox', checked: config.aideOuverture, onchange: e => {
+          config.aideOuverture = e.target.checked;
+          toast(e.target.checked ? 'S\'affichera à l\'ouverture de l\'app' : 'Ne s\'affichera plus à l\'ouverture (toujours dans Réglages)');
+        } }),
+        'Afficher à l\'ouverture'),
+      h('button', { class: 'secondaire large', onclick: fermer }, retourAide === 'reglages' ? 'Retour' : 'Fermer')));
+}
+
+/** Fenêtre montrée une seule fois : installer l'app sur le bureau (toujours offert dans Réglages). */
+function ecranInstaller() {
+  const fermer = () => { fenetre = fenetreApres('installer'); afficher(); };
+  return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
+    h('section', { class: 'feuille' },
+      h('div', { class: 'feuille-entete' },
+        h('h2', {}, 'Installer l\'app'),
+        h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
+      h('p', { class: 'grande-icone', 'aria-hidden': 'true' }, '📲'),
+      h('p', {}, 'Ajoute l\'icône Prix sur le bureau du téléphone : l\'app s\'ouvrira comme une vraie app.'),
+      h('div', { class: 'boutons-colonne' },
+        boutonInstaller('principal'),
+        h('button', { class: 'secondaire', onclick: fermer }, 'Plus tard')),
+      h('p', { class: 'petit' }, 'Tu pourras le faire plus tard dans Réglages › Installer l\'app.')));
+}
+
+/** Ce qui s'affiche quand on ferme une fenêtre (✕, Retour du téléphone, Échap). */
+function fenetreApres(f) {
+  if (f === 'qr' || f === 'qr-app') return 'reglages';
+  if (f === 'aide') { const r = retourAide; retourAide = null; return r; }
+  if (f === 'installer' && aideEnAttente) { aideEnAttente = false; retourAide = null; return 'aide'; }
+  return null;
+}
+
+/** À l'ouverture de l'app (ou à l'arrivée dans sa liste) : installation (une seule fois), puis « Comment ça marche ». */
+function fenetresOuverture() {
+  if (!config.configure || !config.moi || fenetre || detailId) return;
+  const aide = config.aideOuverture;
+  if (!appInstallee() && !config.installProposee) {
+    config.installProposee = true; // montrée une seule fois, même si on la ferme sans installer
+    fenetre = 'installer';
+    aideEnAttente = aide;
+  } else if (aide) {
+    retourAide = null;
+    fenetre = 'aide';
+  }
 }
 
 /** Code QR du lien d'invitation, fabriqué sur le téléphone (le lien contient le code d'accès : aucun site externe). */
@@ -899,6 +948,7 @@ function lireDemarrage() {
 
 async function demarrer() {
   const inv = lireDemarrage();
+  if (!rappelOuvert && !partage) fenetresOuverture();
   afficher();
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
@@ -912,7 +962,11 @@ async function demarrer() {
 
   window.addEventListener('online', charger);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') charger(); });
-  window.addEventListener('keydown', e => { if (e.key === 'Escape' && (detailId || fenetre)) { detailId = null; fenetre = null; afficher(); } });
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (fenetre) { fenetre = fenetreApres(fenetre); afficher(); }
+    else if (detailId) { detailId = null; afficher(); }
+  });
 
   // Chrome change parfois l'adresse du téléphone : on la renvoie au serveur à chaque ouverture.
   if (config.configure && config.moi && rappelsActifs()) enregistrerRappels().catch(() => {});

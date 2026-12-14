@@ -186,7 +186,9 @@ button:disabled { opacity: .6; }
 
 .carte p.petit { margin: 6px 0 0; }
 
-.accueil .installer, .vide .installer { margin-top: 12px; width: 100%; }
+.grande-icone { font-size: 44px; text-align: center; margin: 4px 0 0; }
+.case-aide { display: flex; align-items: center; gap: 10px; padding: 14px 0 10px; font-weight: 600; }
+.case-aide input { width: 22px; height: 22px; accent-color: var(--accent); }
 
 /* Réglages › Comment ça marche */
 .ligne-aide { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--ligne); border-radius: 0; color: var(--texte); text-align: left; font: inherit; }
