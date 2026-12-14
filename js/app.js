@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v11';
+const VERSION_APP = 'Prix · v12';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -14,7 +14,7 @@ let erreur = null;
 let detailId = null;      // article ouvert (id du groupe de magasins)
 let magasinOuvert = null; // magasin déplié dans l'article ouvert
 let menuOuvert = false;   // menu ⋮ de l'article ouvert
-let fenetre = null;       // 'reglages' | 'qr' (inviter dans ma liste) | 'qr-app' (partager l'app) | null
+let fenetre = null;       // 'reglages' | 'aide' | 'qr' (inviter dans ma liste) | 'qr-app' (partager l'app) | null
 let partage = null;       // lien reçu par « Partager »
 let creation = null;      // lien « Partager l'app » ouvert : { u, c } -> écran « Crée ta liste »
 let ajoutEnCours = false;
@@ -227,6 +227,7 @@ function afficher() {
     racine.append(ecranPrincipal());
     if (detailId) racine.append(ecranDetail());
     if (fenetre === 'reglages') racine.append(ecranReglages());
+    if (fenetre === 'aide') racine.append(ecranAide());
     if (fenetre === 'qr') racine.append(ecranQR(lienInvitation(), 'Inviter dans ma liste'));
     if (fenetre === 'qr-app') racine.append(ecranQR(lienPartageApp(donnees.codePartage), 'Partager l\'app'));
   }
@@ -258,7 +259,7 @@ window.addEventListener('popstate', () => {
   if (ignorerRetour) { ignorerRetour = false; return; }
   if (!etapeRetour) return;
   etapeRetour = false;
-  if (fenetre === 'qr' || fenetre === 'qr-app') fenetre = 'reglages';
+  if (fenetre === 'qr' || fenetre === 'qr-app' || fenetre === 'aide') fenetre = 'reglages';
   else if (fenetre) fenetre = null;
   else { detailId = null; magasinOuvert = null; menuOuvert = false; }
   afficher();
@@ -728,6 +729,8 @@ function ecranReglages() {
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Je suis'), h('div', { class: 'petit' }, config.moi)),
         h('button', { class: 'secondaire', onclick: () => { config.moi = null; fenetre = null; afficher(); } }, 'Changer')),
+      h('button', { class: 'ligne-reglage ligne-aide', onclick: () => { fenetre = 'aide'; afficher(); } },
+        h('strong', {}, '❓ Comment ça marche'), h('span', { 'aria-hidden': 'true' }, '›')),
       donnees.principale === false && donnees.nomListe ? h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Ma liste'), h('div', { class: 'petit' }, donnees.nomListe))) : null,
       h('div', { class: 'ligne-reglage empile' },
@@ -747,6 +750,59 @@ function ecranReglages() {
         h('div', {}, h('strong', {}, 'Déconnecter ce téléphone'), h('div', { class: 'petit' }, 'Il faudra rouvrir le lien d\'invitation.')),
         h('button', { class: 'danger', onclick: async () => { if (confirm('Déconnecter ce téléphone ?')) { if (config.rappels.endpoint) await desactiverRappels().catch(() => {}); config.oublier(); donnees = { articles: [], historique: {}, utilisateurs: [], heure: null }; fenetre = null; afficher(); } } }, 'Déconnecter')),
       h('p', { class: 'pied' }, VERSION_APP)));
+}
+
+/** « Comment ça marche » : résumé des fonctions, une section dépliée à la fois. */
+function ecranAide() {
+  const fermer = () => { fenetre = 'reglages'; afficher(); };
+  const principale = donnees.principale !== false;
+  const heures = (Array.isArray(donnees.heures) && donnees.heures.length ? donnees.heures : [5, 13])
+    .map(x => x + ' h').join(', ').replace(/, ([^,]*)$/, ' et $1');
+  const section = (titre, ...lignes) => h('details', { class: 'aide', name: 'aide' },
+    h('summary', {}, titre), ...lignes.filter(Boolean).map(l => h('p', {}, l)));
+  return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
+    h('section', { class: 'feuille' },
+      h('div', { class: 'feuille-entete' },
+        h('h2', {}, 'Comment ça marche'),
+        h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
+      section('🏷️ Ajouter un article',
+        'Colle le lien d\'un article dans la case en haut (ou touche « 📋 Coller »).',
+        'Plus rapide : dans Amazon ou Chrome, touche « Partager » puis « Prix ».',
+        'Le prix est lu tout de suite, si le site le permet.'),
+      section('🏬 Plusieurs magasins pour un article',
+        'Ouvre l\'article puis touche « ＋ Ajouter un magasin » et colle le lien de l\'autre magasin.',
+        'Le grand prix en haut est le meilleur : en stock et en dollars canadiens d\'abord. Chaque magasin a sa couleur dans le graphique.',
+        'Article ajouté deux fois ? Menu ⋮ › « 🔗 Joindre à un autre article » : l\'historique est gardé.'),
+      section('📉 Historique et graphique',
+        'Une ligne est notée seulement quand le prix ou la disponibilité change.',
+        'Dans la liste : ↓ en vert = baisse, ↑ en rouge = hausse, par rapport au prix précédent.',
+        'Dans l\'article : plus bas et plus haut prix vus, graphique par magasin, et « Historique complet » en bas.'),
+      section('⚠️ Articles « À vérifier »',
+        'Certains sites (Amazon, Canadian Tire…) bloquent la lecture automatique : l\'article passe « À vérifier ».',
+        'Ouvre l\'article, touche le magasin, puis « Ouvrir chez … ↗ » pour voir le prix et « ✏️ J\'ai vu le prix » pour l\'entrer.',
+        '« Relire le prix » relance la lecture automatique tout de suite.'),
+      section('⏰ Vérification automatique',
+        'Chaque jour vers ' + heures + ', le serveur relit le prix de tous les articles (Google la lance dans l\'heure qui suit).',
+        principale ? 'Tu peux changer ces heures dans Réglages › Vérification automatique.' : 'Les heures sont choisies par la personne qui t\'a partagé l\'app.'),
+      section('🔔 Rappels',
+        'Active-les dans Réglages : une notification te rappelle d\'aller voir les prix « À vérifier ».',
+        'Choisis la fréquence (chaque jour, chaque semaine, un jour précis…) et l\'heure pour ce téléphone.',
+        'Dans un article, menu ⋮ › « 🔔 Me rappeler de vérifier » change la fréquence pour cet article seulement.',
+        'Le rappel d\'un article va à la personne qui l\'a ajouté.'),
+      section('🔎 Filtres',
+        'Sous la case du lien : « Tous », un bouton par prénom (articles ajoutés par cette personne) et « À vérifier ».'),
+      section('✏️ Renommer, supprimer',
+        'Touche le nom de l\'article (✎) pour le renommer, ou menu ⋮ › « ✏️ Renommer ».',
+        'Menu ⋮ › « 🗑️ Supprimer l\'article ». Pour un seul magasin : touche-le puis « Retirer ce magasin ».'),
+      section('👨‍👩‍👧 Inviter ou partager',
+        '« Inviter dans ma liste » : pour ta famille, la personne voit et modifie TA liste.',
+        '« Partager l\'app » : la personne crée SA propre liste, vide. Vous ne voyez pas la liste l\'un de l\'autre.',
+        principale ? 'Réglages › Listes créées : vois les listes des autres, retire-en une, ou crée un nouveau lien de partage.' : null,
+        'Un lien peut aussi être montré en code QR à scanner avec l\'appareil photo.'),
+      section('📱 Installer l\'app',
+        'Dans Chrome : menu ⋮ › « Ajouter à l\'écran d\'accueil ».',
+        'Après une mise à jour : ferme complètement l\'app puis rouvre-la. La version est écrite en bas des Réglages.'),
+      h('button', { class: 'secondaire large', onclick: fermer }, 'Retour')));
 }
 
 /** Code QR du lien d'invitation, fabriqué sur le téléphone (le lien contient le code d'accès : aucun site externe). */

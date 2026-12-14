@@ -184,32 +184,15 @@ button:disabled { opacity: .6; }
 .accueil input + input { margin-top: 8px; }
 .historique .meilleur { color: var(--baisse); }
 
-#toast { bottom: calc(74px + env(safe-area-inset-bottom)); }
-
-/* Épicerie */
-.boutons-colonne { display: grid; gap: 8px; margin-top: 14px; }
-.magasin-titre { background: none; border: 0; padding: 2px 0 4px; font-weight: 700; font-size: 16px; color: var(--texte); }
-.ligne-epicerie { display: flex; align-items: center; gap: 6px; padding: 7px 0; border-top: 1px solid var(--ligne); }
-.ligne-epicerie .nom {
-  flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 0; color: var(--texte);
-  display: grid; overflow-wrap: anywhere;
-}
-.prix-bouton { background: none; border: 0; padding: 4px 2px; font-weight: 700; font-size: 16px; color: var(--texte); white-space: nowrap; }
-.prix-bouton.manquant { border: 1px dashed var(--orange); color: var(--orange); background: var(--orange-pale); border-radius: 8px; padding: 4px 10px; }
-.retirer { background: none; border: 0; color: var(--doux); width: 32px; height: 32px; flex: none; }
-.message { margin-top: 6px; padding: 6px 10px; border-radius: 10px; font-size: 14px; }
-.message.hausse { background: var(--hausse-pale); color: var(--hausse); }
-.message.baisse { background: var(--baisse-pale); color: var(--baisse); }
-.message.egal { background: var(--fond); color: var(--doux); }
-.lien { background: none; border: 0; padding: 4px 0; color: var(--accent); font-size: 13px; }
-.carte .lien { display: block; margin-left: auto; }
 .carte p.petit { margin: 6px 0 0; }
-.lecture p { margin: 4px 0; }
-.historique .meilleur { color: var(--baisse); }
-input[type=search] {
-  width: 100%; padding: 12px 14px; border: 1px solid var(--ligne); border-radius: 12px; margin-bottom: 12px;
-  background: var(--surface); color: var(--texte); font-size: 16px;
-}
+
+/* Réglages › Comment ça marche */
+.ligne-aide { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--ligne); border-radius: 0; color: var(--texte); text-align: left; font: inherit; }
+.ligne-aide > span { color: var(--doux); font-size: 22px; }
+details.aide { border-bottom: 1px solid var(--ligne); }
+details.aide > summary { padding: 13px 0; font-weight: 700; cursor: pointer; }
+details.aide > p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; }
+details.aide[open] > summary { color: var(--accent); }
 
 #toast {
   position: fixed; left: 16px; right: 16px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 20;
