@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v12';
+const VERSION_APP = 'Prix · v13';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -120,6 +120,33 @@ function choixFrequence(valeur, defaut, onchange) {
     h('optgroup', { label: 'Un jour précis' }, options(JOURS)));
   s.value = valeur;
   return s;
+}
+
+// ------------------------------------------------------------------ installation sur le bureau
+
+// Chrome (Android) donne cet événement quand l'app peut être installée : on le garde pour le bouton.
+let invitationInstaller = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); invitationInstaller = e; });
+window.addEventListener('appinstalled', () => { invitationInstaller = null; toast('App installée sur le bureau ✓'); afficher(); });
+
+const appInstallee = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches ||
+  navigator.standalone === true;
+
+/** Bouton « Installer l'app sur le bureau » (rien si l'app est déjà ouverte en mode installé). */
+function boutonInstaller(classe = 'secondaire') {
+  if (appInstallee()) return null;
+  return h('button', { class: classe + ' installer', onclick: async () => {
+    if (invitationInstaller) {
+      const e = invitationInstaller;
+      invitationInstaller = null;
+      try { await e.prompt(); await e.userChoice; } catch { /* fenêtre refusée par Chrome */ }
+      return;
+    }
+    const iphone = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    alert(iphone
+      ? 'Pour installer l\'app sur le bureau :\n1. Ouvre ce lien dans Safari.\n2. Touche le bouton Partager (carré avec une flèche).\n3. Choisis « Sur l\'écran d\'accueil ».'
+      : 'Pour installer l\'app sur le bureau :\n1. Dans Chrome, touche le menu ⋮ (en haut à droite).\n2. Choisis « Ajouter à l\'écran d\'accueil » (ou « Installer l\'application »).\n3. Confirme avec « Installer ».');
+  } }, '📲 Installer l\'app sur le bureau');
 }
 
 // ------------------------------------------------------------------ données
@@ -283,7 +310,8 @@ function ecranConfiguration() {
       const inv = lireInvitation(champ.value);
       if (!inv) { toast('Lien d\'invitation non reconnu.'); return; }
       connecter(inv);
-    } }, 'Continuer'));
+    } }, 'Continuer'),
+    boutonInstaller());
 }
 
 async function connecter(inv) {
@@ -328,7 +356,7 @@ function ecranCreation() {
     h('h1', {}, 'Crée ta liste'),
     h('p', {}, 'Suis le prix des articles qui t\'intéressent. Ta liste est à toi : les autres ne la voient pas.'),
     nom, prenom, bouton,
-    h('p', { class: 'petit' }, 'Ensuite, dans Chrome : menu ⋮ › « Ajouter à l\'écran d\'accueil ».'));
+    boutonInstaller());
 }
 
 function ecranPrenom() {
@@ -349,7 +377,8 @@ function ecranPrenom() {
     donnees.utilisateurs.length ? h('div', { class: 'puces' },
       donnees.utilisateurs.map(u => h('button', { class: 'puce', onclick: () => choisir(u) }, u))) : null,
     champ,
-    h('button', { class: 'principal', onclick: () => choisir(champ.value) }, 'C\'est moi'));
+    h('button', { class: 'principal', onclick: () => choisir(champ.value) }, 'C\'est moi'),
+    boutonInstaller());
 }
 
 function ecranPrincipal() {
@@ -408,7 +437,8 @@ function ecranPrincipal() {
       liste.length === 0 && !enAttente.length
         ? h('div', { class: 'vide' },
           h('p', {}, articles.length ? 'Aucun article dans ce filtre.' : 'Aucun article pour l\'instant.'),
-          donnees.articles.length ? null : h('p', { class: 'petit' }, 'Astuce : dans Amazon ou Chrome, touche « Partager » puis « Prix » pour ajouter un article directement.'))
+          donnees.articles.length ? null : h('p', { class: 'petit' }, 'Astuce : dans Amazon ou Chrome, touche « Partager » puis « Prix » pour ajouter un article directement.'),
+          donnees.articles.length ? null : boutonInstaller())
         : liste.map(carte),
       h('p', { class: 'pied' }, donnees.heure ? 'Mis à jour ' + heure(donnees.heure) : '')));
 }
@@ -729,6 +759,9 @@ function ecranReglages() {
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Je suis'), h('div', { class: 'petit' }, config.moi)),
         h('button', { class: 'secondaire', onclick: () => { config.moi = null; fenetre = null; afficher(); } }, 'Changer')),
+      appInstallee() ? null : h('div', { class: 'ligne-reglage empile' },
+        h('div', {}, h('strong', {}, 'Installer l\'app'), h('div', { class: 'petit' }, 'Ajoute l\'icône Prix sur le bureau du téléphone : l\'app s\'ouvre alors comme une vraie app.')),
+        boutonInstaller('principal')),
       h('button', { class: 'ligne-reglage ligne-aide', onclick: () => { fenetre = 'aide'; afficher(); } },
         h('strong', {}, '❓ Comment ça marche'), h('span', { 'aria-hidden': 'true' }, '›')),
       donnees.principale === false && donnees.nomListe ? h('div', { class: 'ligne-reglage' },
@@ -800,7 +833,8 @@ function ecranAide() {
         principale ? 'Réglages › Listes créées : vois les listes des autres, retire-en une, ou crée un nouveau lien de partage.' : null,
         'Un lien peut aussi être montré en code QR à scanner avec l\'appareil photo.'),
       section('📱 Installer l\'app',
-        'Dans Chrome : menu ⋮ › « Ajouter à l\'écran d\'accueil ».',
+        'Touche « 📲 Installer l\'app sur le bureau » (dans Réglages, quand l\'app est ouverte dans Chrome) : l\'icône Prix apparaît sur le bureau.',
+        'Sinon, dans Chrome : menu ⋮ › « Ajouter à l\'écran d\'accueil ».',
         'Après une mise à jour : ferme complètement l\'app puis rouvre-la. La version est écrite en bas des Réglages.'),
       h('button', { class: 'secondaire large', onclick: fermer }, 'Retour')));
 }

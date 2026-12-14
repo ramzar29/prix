@@ -186,6 +186,8 @@ button:disabled { opacity: .6; }
 
 .carte p.petit { margin: 6px 0 0; }
 
+.accueil .installer, .vide .installer { margin-top: 12px; width: 100%; }
+
 /* Réglages › Comment ça marche */
 .ligne-aide { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--ligne); border-radius: 0; color: var(--texte); text-align: left; font: inherit; }
 .ligne-aide > span { color: var(--doux); font-size: 22px; }
