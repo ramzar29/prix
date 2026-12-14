@@ -15,11 +15,6 @@ export const config = {
   set moi(v) { ecrireLS('moi', v); },
   get filtre() { return lireLS('filtre', 'tous'); },
   set filtre(v) { ecrireLS('filtre', v); },
-  get onglet() { return lireLS('onglet', 'articles'); },
-  set onglet(v) { ecrireLS('onglet', v); },
-  // Liste d'épicerie lue dans les captures : { semaine, enregistree, lignes: [{ magasin, article, prix, texte }] }
-  get brouillon() { return lireLS('brouillon'); },
-  set brouillon(v) { ecrireLS('brouillon', v); },
   // Rappels de ce téléphone : { endpoint ('' = désactivés), frequence, heure }
   get rappels() { return { endpoint: '', frequence: '7', heure: 18, ...lireLS('rappels', {}) }; },
   set rappels(v) { ecrireLS('rappels', v); },
@@ -54,23 +49,27 @@ export async function appeler(action, donnees = {}, api = config.api, jeton = co
   return json;
 }
 
-// ---- Lien d'invitation : https://…/prix/#invite=<base64> (le jeton reste dans le # : jamais envoyé à GitHub)
-export function lienInvitation() {
-  const code = btoa(unescape(encodeURIComponent(JSON.stringify({ u: config.api, j: config.jeton }))))
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return location.origin + location.pathname.replace(/index\.html$/, '') + '#invite=' + code;
-}
+// ---- Liens (le code reste dans le # : jamais envoyé à GitHub)
+//   https://…/prix/#invite=<base64 { u, j }>  -> rejoindre MA liste (jeton de la liste)
+//   https://…/prix/#creer=<base64 { u, c }>   -> « Partager l'app » : créer sa propre liste (code de partage)
+const encoder = o => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const adresseApp = () => location.origin + location.pathname.replace(/index\.html$/, '');
 
-export function lireInvitation(hash) {
-  const m = String(hash || '').match(/invite=([A-Za-z0-9_-]+)/);
+export function lienInvitation() { return adresseApp() + '#invite=' + encoder({ u: config.api, j: config.jeton }); }
+export function lienPartageApp(code) { return adresseApp() + '#creer=' + encoder({ u: config.api, c: code }); }
+
+function lireLien(hash, cle, champ) {
+  const m = String(hash || '').match(new RegExp(cle + '=([A-Za-z0-9_-]+)'));
   if (!m) return null;
   try {
     const b = m[1].replace(/-/g, '+').replace(/_/g, '/');
     const o = JSON.parse(decodeURIComponent(escape(atob(b + '==='.slice((b.length + 3) % 4)))));
-    if (typeof o.u === 'string' && /^https:\/\/script\.google(usercontent)?\.com\//.test(o.u) && typeof o.j === 'string') return o;
+    if (typeof o.u === 'string' && /^https:\/\/script\.google(usercontent)?\.com\//.test(o.u) && typeof o[champ] === 'string') return o;
   } catch { /* lien abîmé */ }
   return null;
 }
+export const lireInvitation = hash => lireLien(hash, 'invite', 'j');
+export const lireCreation = hash => lireLien(hash, 'creer', 'c');
 
 /** Premier lien http(s) trouvé dans un texte partagé (Amazon partage « Regarde ça… https://a.co/d/… »). */
 export function extraireLien(...textes) {

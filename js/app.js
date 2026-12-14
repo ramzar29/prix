@@ -1,26 +1,22 @@
 // Suivi de prix — interface.
-import { config, cache, attente, appeler, lienInvitation, lireInvitation, extraireLien } from './api.js';
+import { config, cache, attente, appeler, lienInvitation, lienPartageApp, lireInvitation, lireCreation, extraireLien } from './api.js';
 import qrcode from './qrcode.js';
 import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin } from './articles.js';
-import { lireImage } from './lecture.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
-import { analyserCapture, fusionner, comparer, rechercher, groupes, semaineDe, nettoyerNom, cle } from './epicerie.js';
 
-const VERSION_APP = 'Prix · v10';
+const VERSION_APP = 'Prix · v11';
 const racine = document.getElementById('app');
 
-let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [], ...(cache.get() || {}) };
-let lecture = null;       // { numero, total, progres } pendant la lecture d'une capture
-let vueEpicerie = 'liste'; // 'liste' | 'verif'
-let recherche = '';       // texte de la case de l'onglet Recherche
+let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
 let chargement = false;
 let erreur = null;
 let detailId = null;      // article ouvert (id du groupe de magasins)
 let magasinOuvert = null; // magasin déplié dans l'article ouvert
 let menuOuvert = false;   // menu ⋮ de l'article ouvert
-let fenetre = null;       // 'reglages' | 'qr' | null
+let fenetre = null;       // 'reglages' | 'qr' (inviter dans ma liste) | 'qr-app' (partager l'app) | null
 let partage = null;       // lien reçu par « Partager »
+let creation = null;      // lien « Partager l'app » ouvert : { u, c } -> écran « Crée ta liste »
 let ajoutEnCours = false;
 let rappelsOccupes = false; // activation ou essai des notifications en cours
 let saisie = '';          // texte de la case « lien » (gardé entre deux affichages)
@@ -77,6 +73,11 @@ function messageErreur(e) {
   if (m === 'article-introuvable') return 'Cet article a été supprimé.';
   if (m === 'permission-refusee') return 'Notifications refusées. Dans Android : Paramètres › Applications › Prix › Notifications, puis réessaie.';
   if (m === 'rappels-inactifs') return 'Ce téléphone n\'est plus inscrit : désactive les rappels, puis réactive-les.';
+  if (m === 'code-partage-invalide') return 'Ce lien de partage n\'est plus valide : demande un nouveau lien.';
+  if (m === 'trop-de-listes') return 'Le nombre maximum de listes est atteint : demande à la personne qui t\'a partagé l\'app.';
+  if (m === 'reserve-principale') return 'Seule la liste principale peut faire ça.';
+  if (m === 'nom-manquant') return 'Écris le nom de la liste et ton prénom.';
+  if (m === 'liste-introuvable') return 'Cette liste n\'existe plus.';
   if (m === 'app-pas-prete') return 'L\'app n\'est pas prête : ferme-la complètement, rouvre-la, puis réessaie.';
   if (/push service|Registration failed/i.test(m)) return 'Le service de notifications de Chrome ne répond pas. Réessaie plus tard.';
   if (/^envoi-refuse/.test(m)) return 'L\'envoi a échoué : ' + m.replace('envoi-refuse ', '');
@@ -130,7 +131,8 @@ async function charger() {
     await envoyerEnAttente();
     const rep = await appeler('liste');
     donnees = { articles: rep.articles, historique: rep.historique, utilisateurs: rep.utilisateurs, heure: rep.heure,
-      epicerie: rep.epicerie || [], exclusions: rep.exclusions || [], heures: rep.heures || donnees.heures };
+      heures: rep.heures || donnees.heures, principale: rep.principale !== false, nomListe: rep.nomListe || '',
+      codePartage: rep.codePartage || '', listes: rep.listes || [] };
     cache.set(donnees);
     erreur = null;
   } catch (e) {
@@ -216,20 +218,18 @@ function afficher() {
   const avant = racine.querySelector('.feuille');
   const garder = avant && avant.dataset.cle === cleFeuille() ? { y: avant.scrollTop, hist: !!avant.querySelector('details[open]') } : null;
   const actif = document.activeElement;
-  const idFocus = actif && ['champ-lien', 'champ-recherche'].includes(actif.id) ? actif.id : null;
+  const idFocus = actif && actif.id === 'champ-lien' ? actif.id : null;
   racine.replaceChildren();
-  const pret = config.configure && config.moi;
-  if (!config.configure) racine.append(ecranConfiguration());
+  if (creation && !config.configure) racine.append(ecranCreation());
+  else if (!config.configure) racine.append(ecranConfiguration());
   else if (!config.moi) racine.append(ecranPrenom());
   else {
-    const onglet = config.onglet;
-    racine.append(onglet === 'epicerie' ? ecranEpicerie() : onglet === 'recherche' ? ecranRecherche() : ecranPrincipal());
-    racine.append(barreOnglets(onglet));
+    racine.append(ecranPrincipal());
     if (detailId) racine.append(ecranDetail());
     if (fenetre === 'reglages') racine.append(ecranReglages());
-    if (fenetre === 'qr') racine.append(ecranQR());
+    if (fenetre === 'qr') racine.append(ecranQR(lienInvitation(), 'Inviter dans ma liste'));
+    if (fenetre === 'qr-app') racine.append(ecranQR(lienPartageApp(donnees.codePartage), 'Partager l\'app'));
   }
-  document.body.classList.toggle('avec-onglets', !!pret);
   document.body.classList.toggle('bloque', !!(detailId || fenetre));
   window.scrollTo(0, y);
   const apres = racine.querySelector('.feuille');
@@ -258,7 +258,7 @@ window.addEventListener('popstate', () => {
   if (ignorerRetour) { ignorerRetour = false; return; }
   if (!etapeRetour) return;
   etapeRetour = false;
-  if (fenetre === 'qr') fenetre = 'reglages';
+  if (fenetre === 'qr' || fenetre === 'qr-app') fenetre = 'reglages';
   else if (fenetre) fenetre = null;
   else { detailId = null; magasinOuvert = null; menuOuvert = false; }
   afficher();
@@ -269,17 +269,6 @@ function entete(titre) {
     h('h1', {}, titre),
     h('button', { class: 'icone' + (chargement ? ' tourne' : ''), 'aria-label': 'Actualiser', onclick: charger }, '↻'),
     h('button', { class: 'icone', 'aria-label': 'Réglages', onclick: () => { fenetre = 'reglages'; afficher(); } }, '⚙'));
-}
-
-function barreOnglets(actif) {
-  const onglet = (valeur, icone, texte) => h('button', {
-    class: actif === valeur ? 'actif' : null, 'aria-current': actif === valeur ? 'page' : null,
-    onclick: () => { if (config.onglet !== valeur) { config.onglet = valeur; window.scrollTo(0, 0); afficher(); } }
-  }, h('span', { class: 'ico', 'aria-hidden': 'true' }, icone), texte);
-  return h('nav', { class: 'onglets' },
-    onglet('articles', '🏷️', 'Articles'),
-    onglet('epicerie', '🛒', 'Épicerie'),
-    onglet('recherche', '🔍', 'Recherche'));
 }
 
 function ecranConfiguration() {
@@ -306,6 +295,39 @@ async function connecter(inv) {
   } catch (e) {
     toast(messageErreur(e), 5000);
   }
+}
+
+/** Lien « Partager l'app » : la personne crée sa propre liste (vide). */
+function ecranCreation() {
+  const nom = h('input', { type: 'text', placeholder: 'Nom de la liste (ex. Liste de Julie)', maxlength: 40, autocomplete: 'off', 'aria-label': 'Nom de la liste' });
+  const prenom = h('input', { type: 'text', placeholder: 'Ton prénom', maxlength: 40, autocomplete: 'given-name', 'aria-label': 'Ton prénom' });
+  let occupe = false;
+  const bouton = h('button', { class: 'principal', onclick: async () => {
+    const n = nom.value.trim(), p = prenom.value.trim();
+    if (!n || !p) { toast('Écris le nom de la liste et ton prénom.'); return; }
+    if (occupe) return;
+    occupe = true; bouton.disabled = true; bouton.textContent = 'Création…';
+    try {
+      const rep = await appeler('creerListe', { code: creation.c, nom: n, par: p }, creation.u, 'creation');
+      config.enregistrer(creation.u, rep.jeton);
+      config.moi = p;
+      creation = null;
+      donnees = { articles: [], historique: {}, utilisateurs: [p], heure: null, principale: false, nomListe: rep.nom };
+      cache.set(donnees);
+      toast('Ta liste « ' + rep.nom + ' » est prête ✓', 5000);
+      afficher();
+      charger();
+    } catch (e) {
+      toast(messageErreur(e), 7000);
+      occupe = false; bouton.disabled = false; bouton.textContent = 'Créer ma liste';
+    }
+  } }, 'Créer ma liste');
+  return h('main', { class: 'accueil' },
+    h('div', { class: 'logo' }, '$↓'),
+    h('h1', {}, 'Crée ta liste'),
+    h('p', {}, 'Suis le prix des articles qui t\'intéressent. Ta liste est à toi : les autres ne la voient pas.'),
+    nom, prenom, bouton,
+    h('p', { class: 'petit' }, 'Ensuite, dans Chrome : menu ⋮ › « Ajouter à l\'écran d\'accueil ».'));
 }
 
 function ecranPrenom() {
@@ -369,7 +391,7 @@ function ecranPrincipal() {
     onclick: () => { config.filtre = valeur; afficher(); } }, texte);
 
   return h('div', {},
-    entete('Suivi de prix'),
+    entete(donnees.principale === false && donnees.nomListe ? donnees.nomListe : 'Suivi de prix'),
     h('main', { class: 'principal-contenu' },
       h('div', { class: 'ajout' },
         champ,
@@ -616,11 +638,48 @@ function reglageRappels() {
       h('button', { class: 'secondaire', disabled: rappelsOccupes, onclick: () => faire(desactiverRappels, 'Rappels désactivés') }, 'Désactiver les rappels')));
 }
 
+let listesOccupees = false; // retrait d'une liste / nouveau lien de partage en cours
+
+/** Liste principale seulement : les listes créées avec « Partager l'app ». */
+function reglageListes() {
+  const listes = donnees.listes || [];
+  const faire = async (nom, donneesAction, succes) => {
+    if (listesOccupees) return;
+    listesOccupees = true; afficher();
+    try {
+      const rep = await appeler(nom, donneesAction);
+      if (rep.listes) donnees.listes = rep.listes;
+      if (rep.codePartage) donnees.codePartage = rep.codePartage;
+      cache.set(donnees);
+      toast(succes);
+    } catch (e) { toast(messageErreur(e), 7000); }
+    listesOccupees = false; afficher();
+  };
+  return h('div', { class: 'ligne-reglage empile' },
+    h('div', {}, h('strong', {}, 'Listes créées'),
+      h('div', { class: 'petit' }, listes.length ? 'Visible par toi seulement. Retirer une liste coupe son accès (ses données restent dans la feuille Google).'
+        : 'Aucune pour l\'instant. Elles apparaîtront ici quand quelqu\'un créera sa liste avec « Partager l\'app ».')),
+    listes.map(l => h('div', { class: 'ligne-liste' },
+      h('div', {}, h('div', {}, l.nom), h('div', { class: 'petit' }, l.articles + ' article' + (l.articles > 1 ? 's' : '') + ' · par ' + l.creePar + ' · ' + jour(l.creeLe))),
+      h('button', { class: 'danger', disabled: listesOccupees, onclick: () => {
+        if (confirm('Retirer la liste « ' + l.nom + ' » ? Ses liens ne marcheront plus.')) faire('retirerListe', { id: l.id }, 'Liste retirée');
+      } }, 'Retirer'))),
+    h('button', { class: 'secondaire', disabled: listesOccupees, onclick: () => {
+      if (confirm('Créer un nouveau lien « Partager l\'app » ? L\'ancien lien ne permettra plus de créer de liste (les listes déjà créées continuent de marcher).'))
+        faire('nouveauCodePartage', {}, 'Nouveau lien de partage prêt ✓');
+    } }, listesOccupees ? 'Un instant…' : 'Nouveau lien de partage'));
+}
+
 let heuresOccupees = false; // enregistrement des heures de vérification en cours
 
 /** Heures de la vérification automatique (communes à tous : enregistrées sur le serveur). */
 function reglageVerification() {
   const heures = Array.isArray(donnees.heures) && donnees.heures.length ? donnees.heures : [5, 13];
+  if (donnees.principale === false) {
+    return h('div', { class: 'ligne-reglage' },
+      h('div', {}, h('strong', {}, 'Vérification automatique'),
+        h('div', { class: 'petit' }, 'Chaque jour vers ' + heures.map(x => x + ' h').join(', ').replace(/, ([^,]*)$/, ' et $1') + '. Les articles « À vérifier » (souvent Amazon) : touche « J\'ai vu le prix » dans l\'article.')));
+  }
   const MAX = 4;
   const enregistrer = async liste => {
     if (heuresOccupees) return;
@@ -649,13 +708,17 @@ function reglageVerification() {
 
 function ecranReglages() {
   const fermer = () => { fenetre = null; afficher(); };
-  const inviter = async () => {
-    const lien = lienInvitation();
+  const partager = async (lien, texte) => {
     try {
-      if (navigator.share) { await navigator.share({ title: 'Suivi de prix', text: 'Installe l\'app Suivi de prix avec ce lien :', url: lien }); return; }
+      if (navigator.share) { await navigator.share({ title: 'Suivi de prix', text: texte, url: lien }); return; }
     } catch (e) { if (e && e.name === 'AbortError') return; }
-    try { await navigator.clipboard.writeText(lien); toast('Lien d\'invitation copié ✓'); }
-    catch { prompt('Copie ce lien d\'invitation :', lien); }
+    try { await navigator.clipboard.writeText(lien); toast('Lien copié ✓'); }
+    catch { prompt('Copie ce lien :', lien); }
+  };
+  const inviter = () => partager(lienInvitation(), 'Rejoins ma liste dans l\'app Suivi de prix avec ce lien :');
+  const partagerApp = () => {
+    if (!donnees.codePartage) { toast('Actualise d\'abord la liste (↻), puis réessaie.'); return; }
+    partager(lienPartageApp(donnees.codePartage), 'Installe l\'app Suivi de prix et crée ta propre liste avec ce lien :');
   };
   return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
     h('section', { class: 'feuille' },
@@ -665,31 +728,39 @@ function ecranReglages() {
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Je suis'), h('div', { class: 'petit' }, config.moi)),
         h('button', { class: 'secondaire', onclick: () => { config.moi = null; fenetre = null; afficher(); } }, 'Changer')),
+      donnees.principale === false && donnees.nomListe ? h('div', { class: 'ligne-reglage' },
+        h('div', {}, h('strong', {}, 'Ma liste'), h('div', { class: 'petit' }, donnees.nomListe))) : null,
       h('div', { class: 'ligne-reglage empile' },
-        h('div', {}, h('strong', {}, 'Inviter quelqu\'un'), h('div', { class: 'petit' }, 'Envoie le lien par texto, ou fais scanner le code QR avec l\'appareil photo. La personne ouvre le lien dans Chrome, puis « Ajouter à l\'écran d\'accueil ».')),
+        h('div', {}, h('strong', {}, 'Inviter dans ma liste'), h('div', { class: 'petit' }, 'Pour ta famille : la personne voit et modifie TA liste. Envoie le lien par texto, ou fais scanner le code QR. Elle l\'ouvre dans Chrome, puis « Ajouter à l\'écran d\'accueil ».')),
         h('div', { class: 'deux-boutons' },
           h('button', { class: 'principal', onclick: inviter }, 'Partager le lien'),
           h('button', { class: 'secondaire', onclick: () => { fenetre = 'qr'; afficher(); } }, 'Code QR'))),
+      h('div', { class: 'ligne-reglage empile' },
+        h('div', {}, h('strong', {}, 'Partager l\'app'), h('div', { class: 'petit' }, 'La personne crée SA propre liste, vide. Elle ne voit pas la tienne, et tu ne vois pas la sienne.')),
+        h('div', { class: 'deux-boutons' },
+          h('button', { class: 'principal', onclick: partagerApp }, 'Partager le lien'),
+          h('button', { class: 'secondaire', onclick: () => { if (!donnees.codePartage) { toast('Actualise d\'abord la liste (↻), puis réessaie.'); return; } fenetre = 'qr-app'; afficher(); } }, 'Code QR'))),
+      donnees.principale === false ? null : reglageListes(),
       reglageRappels(),
       reglageVerification(),
       h('div', { class: 'ligne-reglage' },
         h('div', {}, h('strong', {}, 'Déconnecter ce téléphone'), h('div', { class: 'petit' }, 'Il faudra rouvrir le lien d\'invitation.')),
-        h('button', { class: 'danger', onclick: async () => { if (confirm('Déconnecter ce téléphone ?')) { if (config.rappels.endpoint) await desactiverRappels().catch(() => {}); config.oublier(); donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, epicerie: [], exclusions: [] }; fenetre = null; afficher(); } } }, 'Déconnecter')),
+        h('button', { class: 'danger', onclick: async () => { if (confirm('Déconnecter ce téléphone ?')) { if (config.rappels.endpoint) await desactiverRappels().catch(() => {}); config.oublier(); donnees = { articles: [], historique: {}, utilisateurs: [], heure: null }; fenetre = null; afficher(); } } }, 'Déconnecter')),
       h('p', { class: 'pied' }, VERSION_APP)));
 }
 
 /** Code QR du lien d'invitation, fabriqué sur le téléphone (le lien contient le code d'accès : aucun site externe). */
-function ecranQR() {
+function ecranQR(lien, titre) {
   const fermer = () => { fenetre = 'reglages'; afficher(); };
   const qr = qrcode(0, 'M');
-  qr.addData(lienInvitation(), 'Byte');
+  qr.addData(lien, 'Byte');
   qr.make();
   const n = qr.getModuleCount(), marge = 4, taille = 8;
   const toile = document.createElement('canvas');
   toile.width = toile.height = (n + marge * 2) * taille;
   toile.className = 'code-qr';
   toile.setAttribute('role', 'img');
-  toile.setAttribute('aria-label', 'Code QR du lien d\'invitation');
+  toile.setAttribute('aria-label', 'Code QR : ' + titre);
   const c = toile.getContext('2d');
   c.fillStyle = '#fff'; c.fillRect(0, 0, toile.width, toile.height);
   c.fillStyle = '#000';
@@ -698,248 +769,12 @@ function ecranQR() {
   return h('div', { class: 'fond', onclick: e => { if (e.target === e.currentTarget) fermer(); } },
     h('section', { class: 'feuille' },
       h('div', { class: 'feuille-entete' },
-        h('h2', {}, 'Code QR d\'invitation'),
+        h('h2', {}, 'Code QR · ' + titre),
         h('button', { class: 'icone', 'aria-label': 'Fermer', onclick: fermer }, '✕')),
       h('div', { class: 'zone-qr' }, toile),
       h('p', { class: 'petit' }, 'Avec l\'appareil photo de l\'autre téléphone, vise ce code puis touche le lien qui apparaît. Il s\'ouvre dans Chrome : faire ensuite « Ajouter à l\'écran d\'accueil ».'),
       h('p', { class: 'petit' }, '🔒 Ce code donne accès à l\'app : ne le montre qu\'aux personnes de confiance.'),
       h('button', { class: 'secondaire', onclick: fermer }, 'Retour')));
-}
-// ------------------------------------------------------------------ épicerie (captures Flipp)
-
-function brouillon() {
-  return config.brouillon || { semaine: semaineDe(), enregistree: false, lignes: [] };
-}
-function garderBrouillon(b) { config.brouillon = b; }
-
-/** Lit une ou plusieurs captures et ajoute les articles trouvés à la liste de la semaine. */
-async function lireCaptures(fichiers) {
-  fichiers = [...fichiers].filter(f => f && f.size);
-  if (!fichiers.length || lecture) return;
-  let b = brouillon();
-  // Nouvelle semaine, ou liste déjà enregistrée : on repart d'une liste vide.
-  if (b.enregistree || b.semaine !== semaineDe()) b = { semaine: semaineDe(), enregistree: false, lignes: [] };
-  config.onglet = 'epicerie';
-  vueEpicerie = 'liste';
-  let trouves = 0;
-  try {
-    for (let i = 0; i < fichiers.length; i++) {
-      lecture = { numero: i + 1, total: fichiers.length, progres: 0 };
-      afficher();
-      const res = await lireImage(fichiers[i], p => {
-        lecture.progres = p;
-        const el = document.getElementById('progres-lecture');
-        if (el) el.textContent = texteLecture();
-      });
-      const dernierMagasin = b.lignes.length ? b.lignes[b.lignes.length - 1].magasin : '';
-      const nouveaux = analyserCapture(res, dernierMagasin);
-      trouves += nouveaux.length;
-      b = { ...b, lignes: fusionner(b.lignes, nouveaux) };
-      garderBrouillon(b);
-    }
-    if (!trouves) toast('Aucun article trouvé. Est-ce bien une capture de ta liste Flipp ?', 5000);
-    else toast(trouves + ' article' + (trouves > 1 ? 's' : '') + ' lu' + (trouves > 1 ? 's' : '') + '. Vérifie les prix puis touche « Vérifier ».');
-  } catch (e) {
-    toast('Lecture impossible : il faut une connexion Internet la première fois.', 6000);
-  } finally {
-    lecture = null;
-    afficher();
-  }
-}
-
-const texteLecture = () => lecture ? 'Lecture de la capture' + (lecture.total > 1 ? ' ' + lecture.numero + '/' + lecture.total : '') +
-  '… ' + Math.round(lecture.progres * 100) + ' %' : '';
-
-function choisirCaptures() {
-  const champ = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true,
-    onchange: e => { lireCaptures(e.target.files); champ.remove(); } });
-  document.body.append(champ);
-  champ.click();
-}
-
-async function modifierLigne(index, champ) {
-  const b = brouillon();
-  const l = b.lignes[index];
-  if (!l) return;
-  if (champ === 'prix') {
-    const prix = await demanderPrix('Prix pour 1 unité', l.prix, '2,88');
-    if (!prix) return;
-    l.prix = prix;
-  } else {
-    const nom = prompt('Nom de l\'article', l.article);
-    if (nom === null || !nom.trim()) return;
-    l.article = nom.trim().slice(0, 150);
-  }
-  b.enregistree = false;
-  garderBrouillon(b);
-  afficher();
-}
-
-function renommerMagasin(ancien) {
-  const nom = prompt('Nom du magasin', ancien);
-  if (nom === null) return;
-  const b = brouillon();
-  b.lignes.forEach(l => { if (l.magasin === ancien) l.magasin = nom.trim().slice(0, 40); });
-  b.enregistree = false;
-  garderBrouillon(b);
-  afficher();
-}
-
-async function enregistrerListe() {
-  const b = brouillon();
-  const lignes = b.lignes.filter(l => l.prix > 0);
-  if (!lignes.length) { toast('Aucun article avec un prix à enregistrer.'); return; }
-  const sansPrix = b.lignes.length - lignes.length;
-  if (sansPrix && !confirm(sansPrix + ' article' + (sansPrix > 1 ? 's' : '') + ' sans prix ne ' + (sansPrix > 1 ? 'seront' : 'sera') +
-    ' pas enregistré' + (sansPrix > 1 ? 's' : '') + '. Continuer ?')) return;
-  const rep = await action('enregistrerListe', { semaine: b.semaine, lignes, par: config.moi });
-  if (!rep) return;
-  donnees.epicerie = rep.epicerie || donnees.epicerie;
-  cache.set(donnees);
-  garderBrouillon({ ...b, enregistree: true });
-  toast('Liste enregistrée : ' + rep.nombre + ' article' + (rep.nombre > 1 ? 's' : '') + ' ✓');
-  afficher();
-}
-
-function ecranEpicerie() {
-  const b = brouillon();
-  const contenu = [];
-  if (lecture) {
-    contenu.push(h('div', { class: 'carte lecture' },
-      h('p', { id: 'progres-lecture' }, texteLecture()),
-      h('p', { class: 'petit' }, 'La première fois, le lecteur se télécharge (quelques secondes).')));
-  } else if (!b.lignes.length) {
-    contenu.push(h('div', { class: 'vide' },
-      h('p', {}, 'Fais une capture d\'écran de ta liste dans Flipp, puis touche « Partager » › « Prix ».'),
-      h('p', { class: 'petit' }, 'L\'app lit les articles et les prix, puis te dit si tu as déjà payé moins cher.')),
-      h('div', { class: 'boutons-colonne' },
-        h('button', { class: 'principal', onclick: choisirCaptures }, '🖼️ Choisir une capture')));
-  } else if (vueEpicerie === 'verif') {
-    contenu.push(ecranVerification(b));
-  } else {
-    contenu.push(listeEpicerie(b));
-  }
-  return h('div', {}, entete(vueEpicerie === 'verif' && !lecture && b.lignes.length ? 'Vérification' : 'Épicerie'),
-    h('main', { class: 'principal-contenu' }, erreur ? h('p', { class: 'alerte' }, erreur) : null, contenu));
-}
-
-function listeEpicerie(b) {
-  const magasins = [...new Set(b.lignes.map(l => l.magasin))];
-  const manquants = b.lignes.filter(l => !(l.prix > 0)).length;
-  return h('div', {},
-    h('p', { class: 'petit' }, b.lignes.length + ' article' + (b.lignes.length > 1 ? 's' : '') + ' · touche un nom ou un prix pour le corriger',
-      b.enregistree ? ' · liste enregistrée ✓' : ''),
-    manquants ? h('p', { class: 'alerte douce' }, manquants === 1 ? 'Un prix est coupé par Flipp : entre-le à la main.'
-      : manquants + ' prix sont coupés par Flipp : entre-les à la main.') : null,
-    magasins.map(m => h('div', { class: 'carte' },
-      h('button', { class: 'magasin-titre', onclick: () => renommerMagasin(m) }, m || 'Magasin ?'),
-      b.lignes.map((l, i) => l.magasin !== m ? null : h('div', { class: 'ligne-epicerie' },
-        h('button', { class: 'nom', onclick: () => modifierLigne(i, 'nom') },
-          l.article,
-          l.texte && /\/|revient|pour\s+\d/i.test(l.texte) ? h('span', { class: 'petit' }, l.texte) : null),
-        h('button', { class: 'prix-bouton' + (l.prix > 0 ? '' : ' manquant'), onclick: () => modifierLigne(i, 'prix') },
-          l.prix > 0 ? argent(l.prix) : 'Prix ?'),
-        h('button', { class: 'retirer', 'aria-label': 'Retirer ' + l.article, onclick: () => {
-          const nb2 = brouillon(); nb2.lignes.splice(i, 1); nb2.enregistree = false; garderBrouillon(nb2); afficher();
-        } }, '✕'))))),
-    h('div', { class: 'boutons-colonne' },
-      h('button', { class: 'principal', onclick: () => { vueEpicerie = 'verif'; window.scrollTo(0, 0); afficher(); } }, 'Vérifier'),
-      b.enregistree ? null : h('button', { class: 'secondaire', onclick: enregistrerListe }, 'Enregistrer cette liste'),
-      h('button', { class: 'secondaire', onclick: choisirCaptures }, '🖼️ Ajouter une capture'),
-      h('button', { class: 'danger', onclick: () => {
-        if (!confirm('Vider la liste à l\'écran ? (Les listes déjà enregistrées sont gardées.)')) return;
-        config.brouillon = null; vueEpicerie = 'liste'; afficher();
-      } }, 'Vider la liste')));
-}
-
-function ecranVerification(b) {
-  const { trouves, sansHistorique } = comparer(b.lignes, donnees.epicerie || [], donnees.exclusions || [], b.semaine);
-  const date = r => jour(r.date || r.semaine);
-  const chez = r => argent(r.prix) + (r.magasin ? ' chez ' + r.magasin : '') + ' le ' + date(r);
-  return h('div', {},
-    h('p', { class: 'petit' }, trouves.length
-      ? trouves.length + ' article' + (trouves.length > 1 ? 's' : '') + ' déjà acheté' + (trouves.length > 1 ? 's' : '')
-      : 'Aucun de ces articles n\'a encore d\'historique. Enregistre la liste : la semaine prochaine, tu pourras comparer.'),
-    trouves.map(({ ligne, derniere, meilleur, pct }) => {
-      let classe, message;
-      if (ligne.prix < meilleur.prix) { classe = 'baisse'; message = 'Meilleur prix noté. Avant : ' + chez(derniere) + '.'; }
-      else if (pct > 0) { classe = 'hausse'; message = 'Tu l\'as eu à ' + chez(derniere) + '.'; }
-      else if (pct < 0) { classe = 'baisse'; message = 'Moins cher que la dernière fois : ' + chez(derniere) + '.'; }
-      else { classe = 'egal'; message = 'Même prix que la dernière fois (' + (derniere.magasin || '?') + ', ' + date(derniere) + ').'; }
-      message = message.replace(/\.\.$/, '.'); // « 18 nov.. » -> « 18 nov. »
-      const autreMeilleur = meilleur !== derniere && meilleur.prix < ligne.prix && meilleur.prix < derniere.prix;
-      return h('div', { class: 'carte' },
-        h('div', { class: 'carte-haut' },
-          h('div', { class: 'carte-nom' }, ligne.article),
-          h('div', { class: 'carte-prix' }, argent(ligne.prix))),
-        h('div', { class: 'carte-bas' },
-          h('span', { class: 'carte-info' }, (ligne.magasin || 'Magasin ?') + ', cette semaine'),
-          pct ? h('span', { class: 'variation ' + (pct > 0 ? 'hausse' : 'baisse') }, (pct > 0 ? '+' : '−') + Math.abs(pct) + ' %') : null),
-        h('div', { class: 'message ' + classe }, message),
-        cle(derniere.article) !== cle(ligne.article) ? h('p', { class: 'petit' }, 'La dernière fois : ' + derniere.article) : null,
-        autreMeilleur ? h('p', { class: 'petit' }, 'Meilleur prix : ' + chez(meilleur) + ' (' + meilleur.article + ')') : null,
-        h('button', { class: 'lien', onclick: async () => {
-          if (!confirm('Ne plus comparer « ' + ligne.article + ' » avec « ' + derniere.article + ' » ?')) return;
-          const rep = await action('pasLeMeme', { a: ligne.article, b: derniere.article, par: config.moi });
-          if (rep) { donnees.exclusions = rep.exclusions || []; cache.set(donnees); afficher(); }
-        } }, 'Pas le même article'));
-    }),
-    sansHistorique.length ? h('div', { class: 'carte petit' }, 'Pas d\'historique : ' + sansHistorique.map(l => l.article).join(', ')) : null,
-    b.lignes.some(l => !(l.prix > 0)) ? h('p', { class: 'petit' }, 'Les articles sans prix ne sont pas vérifiés.') : null,
-    h('div', { class: 'boutons-colonne' },
-      b.enregistree ? h('p', { class: 'petit' }, 'Liste enregistrée ✓') : h('button', { class: 'principal', onclick: enregistrerListe }, 'Enregistrer cette liste'),
-      h('button', { class: 'secondaire', onclick: () => { vueEpicerie = 'liste'; afficher(); } }, '← Modifier la liste')));
-}
-
-// ------------------------------------------------------------------ recherche
-
-function ecranRecherche() {
-  const resultats = h('div', { id: 'resultats-recherche' }, contenuRecherche());
-  const champ = h('input', { id: 'champ-recherche', type: 'search', placeholder: 'Chercher un article (ex. beurre)', autocomplete: 'off',
-    enterkeyhint: 'search',
-    oninput: e => { recherche = e.target.value; resultats.replaceChildren(...contenuRecherche()); } });
-  champ.value = recherche;
-  return h('div', {}, entete('Recherche'),
-    h('main', { class: 'principal-contenu' }, champ, resultats));
-}
-
-function contenuRecherche() {
-  const achats = donnees.epicerie || [];
-  if (!achats.length) return [h('div', { class: 'vide' }, h('p', {}, 'Aucune liste enregistrée pour l\'instant.'),
-    h('p', { class: 'petit' }, 'Enregistre ta liste dans l\'onglet Épicerie : l\'historique apparaîtra ici.'))];
-  if (!recherche.trim()) {
-    return [h('p', { class: 'petit' }, 'Tes articles :'), ...groupes(achats).map(g => {
-      const mot = nettoyerNom(g.dernier.article).split(' ')[0];
-      return h('button', { class: 'carte', onclick: () => { recherche = mot; afficher(); } },
-        h('div', { class: 'carte-haut' }, h('div', { class: 'carte-nom' }, mot), h('div', { class: 'carte-prix' }, argent(g.dernier.prix))),
-        h('div', { class: 'carte-info' }, g.nombre + ' achat' + (g.nombre > 1 ? 's' : '') + ' · dernier chez ' + (g.dernier.magasin || '?') +
-          ' le ' + jour(g.dernier.date || g.dernier.semaine)));
-    })];
-  }
-  const lignes = rechercher(achats, recherche);
-  if (!lignes.length) return [h('p', { class: 'vide' }, 'Aucun achat trouvé pour « ' + recherche.trim() + ' ».')];
-  const prix = lignes.map(r => r.prix);
-  const min = Math.min(...prix), max = Math.max(...prix);
-  const chrono = lignes.slice().reverse();
-  const quand = r => r.date || r.semaine;
-  return [h('div', { class: 'carte' },
-    h('div', { class: 'carte-nom' }, nettoyerNom(recherche.trim())),
-    h('p', { class: 'petit' }, lignes.length + ' achat' + (lignes.length > 1 ? 's' : '') +
-      (lignes.length > 1 ? ' · du ' + jour(quand(chrono[0])) + ' au ' + jour(quand(lignes[0])) : '')),
-    h('div', { class: 'minmax' },
-      h('div', {}, h('span', {}, 'Meilleur'), h('strong', {}, argent(min))),
-      h('div', {}, h('span', {}, 'Dernier'), h('strong', {}, argent(lignes[0].prix))),
-      h('div', {}, h('span', {}, 'Pire'), h('strong', {}, argent(max)))),
-    lignes.length > 1 ? graphique([{ nom: 'Prix payé', points: chrono.map(r => ({ date: quand(r), prix: r.prix })), actuel: null }]) : null,
-    h('ol', { class: 'historique' }, lignes.map(r => h('li', {},
-      h('span', {}, jour(quand(r)) + ' · ' + (r.magasin || '?')),
-      h('strong', { class: r.prix === min && min !== max ? 'meilleur' : null }, argent(r.prix)),
-      h('span', { class: 'petit' }, r.article, r.par ? ' · ' + r.par : '', ' ',
-        h('button', { class: 'lien', onclick: async () => {
-          if (!confirm('Retirer cet achat de l\'historique ?\n' + r.article + ' · ' + argent(r.prix) + ' · ' + jour(quand(r)))) return;
-          const rep = await action('supprimerAchat', { id: r.id, par: config.moi }, 'Achat retiré');
-          if (rep) { donnees.epicerie = rep.epicerie || []; cache.set(donnees); afficher(); }
-        } }, 'Retirer'))))))];
 }
 
 // ------------------------------------------------------------------ démarrage
@@ -949,7 +784,6 @@ let rappelOuvert = '';     // notification touchée : id de l'article, ou 'tous'
 /** Notification touchée : ouvre l'article, ou la liste « À vérifier » s'il y en a plusieurs. */
 function ouvrirRappel(article) {
   if (!config.configure || !config.moi) return;
-  config.onglet = 'articles';
   fenetre = null; detailId = null; magasinOuvert = null; menuOuvert = false;
   const trouve = donnees.articles.find(a => a.id === article || groupeDe(a) === article);
   if (trouve) detailId = groupeDe(trouve);
@@ -957,35 +791,19 @@ function ouvrirRappel(article) {
   afficher();
 }
 
-let imagesPartagees = 0;   // nombre de captures reçues par « Partager » (gardées par sw.js)
-
-/** Récupère les captures déposées par le service worker (partage d'images depuis Flipp / Galerie). */
-async function lireImagesPartagees() {
-  try {
-    const c = await caches.open('prix-partage');
-    const cles = await c.keys();
-    const fichiers = [];
-    for (const req of cles) {
-      const rep = await c.match(req);
-      if (rep) fichiers.push(await rep.blob());
-      await c.delete(req);
-    }
-    return fichiers;
-  } catch { return []; }
-}
-
 function lireDemarrage() {
   const inv = lireInvitation(location.hash);
+  const cree = lireCreation(location.hash);
+  if (cree && !config.configure) creation = cree;
+  else if (cree) setTimeout(() => toast('Ce téléphone a déjà une liste. Pour en créer une autre : Réglages › Déconnecter, puis rouvre le lien.', 8000), 300);
   const params = new URLSearchParams(location.search);
-  imagesPartagees = Number(params.get('images')) || 0;
   rappelOuvert = params.get('rappel') || '';
   const lien = extraireLien(params.get('lien'), params.get('texte'), params.get('titre'));
   if (lien) {
     const titre = (params.get('titre') || '').trim();
     partage = { url: lien, nom: titre && !/^https?:/i.test(titre) ? titre.slice(0, 150) : '' };
   }
-  if (imagesPartagees) config.onglet = 'epicerie';
-  if (inv || lien || imagesPartagees || location.search || location.hash) history.replaceState(null, '', location.pathname);
+  if (inv || cree || lien || location.search || location.hash) history.replaceState(null, '', location.pathname);
   return inv;
 }
 
@@ -1001,11 +819,6 @@ async function demarrer() {
   if (config.configure) await charger();
   if (partage && config.configure && config.moi) { const p = partage; partage = null; ajouter(p.url, p.nom); }
   else if (partage && !config.configure) toast('Ouvre d\'abord le lien d\'invitation, puis partage l\'article de nouveau.', 6000);
-  if (imagesPartagees) {
-    const images = await lireImagesPartagees();
-    if (images.length && config.configure && config.moi) lireCaptures(images);
-    else if (!images.length) toast('Capture non reçue : réessaie, ou utilise « Choisir une capture ».', 5000);
-  }
 
   window.addEventListener('online', charger);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') charger(); });
