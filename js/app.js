@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v14';
+const VERSION_APP = 'Prix · v15';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -80,6 +80,7 @@ function messageErreur(e) {
   if (m === 'reserve-principale') return 'Seule la liste principale peut faire ça.';
   if (m === 'nom-manquant') return 'Écris le nom de la liste et ton prénom.';
   if (m === 'liste-introuvable') return 'Cette liste n\'existe plus.';
+  if (m === 'serveur-occupe') return 'Le serveur est occupé : réessaie dans une minute.';
   if (m === 'app-pas-prete') return 'L\'app n\'est pas prête : ferme-la complètement, rouvre-la, puis réessaie.';
   if (/push service|Registration failed/i.test(m)) return 'Le service de notifications de Chrome ne répond pas. Réessaie plus tard.';
   if (/^envoi-refuse/.test(m)) return 'L\'envoi a échoué : ' + m.replace('envoi-refuse ', '');

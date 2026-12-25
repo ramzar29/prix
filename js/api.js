@@ -41,7 +41,21 @@ export const attente = {
   retirer(url) { ecrireLS('attente', this.get().filter(o => o.url !== url)); }
 };
 
+// Feuille occupée par un autre traitement (verrou du script) : rien n'a été fait, on réessaie une fois.
+const estOccupe = m => /verrouillage|lock timeout/i.test(String(m || ''));
+
 export async function appeler(action, donnees = {}, api = config.api, jeton = config.jeton, options = {}) {
+  try {
+    return await appelerUneFois(action, donnees, api, jeton, options);
+  } catch (e) {
+    if (!estOccupe(e && e.message)) throw e;
+    await new Promise(r => setTimeout(r, 5000));
+    try { return await appelerUneFois(action, donnees, api, jeton, options); }
+    catch (e2) { throw estOccupe(e2 && e2.message) ? new Error('serveur-occupe') : e2; }
+  }
+}
+
+async function appelerUneFois(action, donnees, api, jeton, options) {
   if (!api || !jeton) throw new Error('non-configure');
   const rep = await fetch(api, {
     method: 'POST',
