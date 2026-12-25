@@ -2,10 +2,10 @@
 import { config, cache, attente, appeler, lienInvitation, lienPartageApp, lireInvitation, lireCreation, extraireLien } from './api.js';
 import qrcode from './qrcode.js';
 import { graphique, couleurMagasin } from './graphique.js';
-import { regrouper, groupeDe, nomMagasin } from './articles.js';
+import { regrouper, groupeDe, nomMagasin, semblables, dejaSuivi } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v16';
+const VERSION_APP = 'Prix · v17';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -27,6 +27,8 @@ let rechercheEnCours = false;
 let resultats = null;     // résultats de la dernière recherche : [{ url, titre, magasin, prix, devise, bloque }]
 let coches = new Set();   // url des résultats cochés
 let ajoutRecherche = false; // ajout des résultats cochés en cours
+let proches = [];         // articles de la liste qui ressemblent à la recherche
+let cible = '';           // article à compléter (id du groupe), '' = créer un nouvel article
 
 // ------------------------------------------------------------------ outils
 
@@ -243,6 +245,8 @@ async function lancerRecherche() {
   try {
     const rep = await appeler('chercher', { q });
     resultats = rep.resultats || [];
+    proches = semblables(q, resultats.map(r => r.titre), regrouper(donnees.articles)).slice(0, 4);
+    cible = proches.length ? proches[0].id : ''; // par défaut : compléter l'article semblable
     donnees.recherche = { ...(donnees.recherche || {}), active: true, compteur: rep.compteur || null };
     cache.set(donnees);
     if (!resultats.length) toast('Aucun magasin trouvé. Essaie avec d\'autres mots.', 5000);
@@ -257,10 +261,11 @@ const nomPropre = t => String(t || '').split(/\s[|–—]\s|\s:\s/)[0].trim().sl
 /** Ajoute les résultats cochés comme UN article avec plusieurs magasins. */
 async function ajouterCoches() {
   if (ajoutRecherche || !resultats) return;
-  const choisis = resultats.filter(r => coches.has(r.url));
+  const art = articleCible();
+  const choisis = resultats.filter(r => coches.has(r.url) && !dejaSuivi(art, r.url));
   if (!choisis.length) { toast('Coche au moins un magasin.'); return; }
   ajoutRecherche = true; afficher();
-  let groupe = '', faits = 0;
+  let groupe = art ? art.id : '', faits = 0;
   try {
     for (const r of choisis) {
       toast('Ajout ' + (faits + 1) + ' / ' + choisis.length + ' : ' + r.magasin + '…', 20000);
@@ -270,8 +275,8 @@ async function ajouterCoches() {
       if (!groupe) groupe = groupeDe(rep.article);
       faits++;
     }
-    toast(faits + (faits > 1 ? ' magasins ajoutés ✓' : ' magasin ajouté ✓'), 4000);
-    resultats = null; coches = new Set(); recherche = '';
+    toast(faits + (faits > 1 ? ' magasins ajoutés' : ' magasin ajouté') + (art ? ' à « ' + art.nom.slice(0, 40) + ' » ✓' : ' ✓'), 5000);
+    resultats = null; coches = new Set(); recherche = ''; proches = []; cible = '';
   } catch (e) {
     toast((faits ? faits + ' ajouté(s), puis : ' : '') + messageErreur(e), 7000);
   } finally {
@@ -279,6 +284,23 @@ async function ajouterCoches() {
     afficher();
     charger();
   }
+}
+
+/** L'article à compléter, s'il existe encore dans la liste. */
+const articleCible = () => cible ? regrouper(donnees.articles).find(a => a.id === cible) || null : null;
+
+/** « Déjà dans ta liste » : compléter un article semblable ou en créer un nouveau. */
+function choixArticle() {
+  if (!proches.length) return null;
+  const choix = (valeur, texte, detail) => h('label', { class: 'choix' + (cible === valeur ? ' actif' : '') },
+    h('input', { type: 'radio', name: 'cible', checked: cible === valeur, disabled: ajoutRecherche,
+      onchange: () => { cible = valeur; coches = new Set([...coches].filter(u => !dejaSuivi(articleCible(), u))); afficher(); } }),
+    h('div', {}, h('div', {}, texte), detail ? h('div', { class: 'petit' }, detail) : null));
+  return h('div', { class: 'choix-article' },
+    h('strong', {}, proches.length > 1 ? 'Articles semblables déjà dans ta liste :' : 'Déjà dans ta liste :'),
+    ...proches.map(a => choix(a.id, 'Compléter « ' + a.nom.slice(0, 70) + (a.nom.length > 70 ? '…' : '') + ' »',
+      a.magasins.map(nomMagasin).join(', '))),
+    choix('', 'Créer un nouvel article', ''));
 }
 
 function blocRecherche() {
@@ -295,8 +317,15 @@ function blocRecherche() {
     compteur ? h('div', { class: 'compteur' }, compteur) : null,
     rechercheEnCours ? h('p', { class: 'petit' }, 'Recherche des magasins et de leurs prix… (10 à 30 secondes)') : null,
     resultats && resultats.length ? h('div', { class: 'resultats' },
-      h('div', { class: 'petit' }, 'Coche les magasins à suivre : ils seront ajoutés comme un seul article.'),
-      resultats.map(r => h('label', { class: 'resultat' },
+      choixArticle(),
+      h('div', { class: 'petit' }, articleCible() ? 'Coche les magasins à ajouter à cet article.' : 'Coche les magasins à suivre : ils seront ajoutés comme un seul article.'),
+      resultats.map(r => dejaSuivi(articleCible(), r.url)
+        ? h('div', { class: 'resultat suivi' },
+          h('input', { type: 'checkbox', checked: true, disabled: true, 'aria-label': 'Déjà suivi' }),
+          h('div', { class: 'resultat-texte' },
+            h('div', { class: 'resultat-haut' }, h('strong', {}, r.magasin), h('span', { class: 'petit' }, 'déjà suivi ✓')),
+            h('div', { class: 'petit resultat-titre' }, r.titre)))
+        : h('label', { class: 'resultat' },
         h('input', { type: 'checkbox', checked: coches.has(r.url), disabled: ajoutRecherche,
           onchange: e => { if (e.target.checked) coches.add(r.url); else coches.delete(r.url); afficher(); } }),
         h('div', { class: 'resultat-texte' },
@@ -309,7 +338,7 @@ function blocRecherche() {
       h('div', { class: 'deux-boutons' },
         h('button', { class: 'principal', disabled: ajoutRecherche || !coches.size, onclick: ajouterCoches },
           ajoutRecherche ? 'Ajout…' : coches.size ? 'Ajouter (' + coches.size + ')' : 'Ajouter'),
-        h('button', { class: 'secondaire', disabled: ajoutRecherche, onclick: () => { resultats = null; coches = new Set(); afficher(); } }, 'Fermer'))) : null);
+        h('button', { class: 'secondaire', disabled: ajoutRecherche, onclick: () => { resultats = null; coches = new Set(); proches = []; cible = ''; afficher(); } }, 'Fermer'))) : null);
 }
 
 let cleOccupee = false; // enregistrement de la clé de recherche en cours

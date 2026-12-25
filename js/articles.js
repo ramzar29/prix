@@ -26,6 +26,28 @@ export function meilleurMagasin(magasins) {
   return (bons.length ? bons : avecPrix).reduce((m, a) => (!m || nb(a.prix) < nb(m.prix) ? a : m), null);
 }
 
+// ---- Articles semblables (recherche) : « vivoactive 6 » ressemble à « Garmin vívoactive 6 active amoled… »
+const VIDES = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'un', 'une', 'et', 'pour', 'avec', 'en', 'au', 'aux', 'sur',
+  'the', 'and', 'for', 'with', 'of', 'in', 'on', 'new', 'neuf', 'canada', 'ca', 'com', 'amazon', 'best', 'buy', 'walmart']);
+export const motsDe = s => new Set(String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9]+/g, ' ').split(' ').filter(m => m && !VIDES.has(m) && (m.length > 1 || /\d/.test(m))));
+const part = (a, b) => { if (!a.size) return 0; let n = 0; for (const m of a) if (b.has(m)) n++; return n / a.size; };
+
+/** Articles de la liste qui ressemblent à la recherche (ou aux titres trouvés), du plus semblable au moins. */
+export function semblables(q, titres, articles) {
+  const mq = motsDe(q);
+  return articles.map(art => {
+    const ma = motsDe(art.nom);
+    let score = mq.size ? part(mq, ma) : 0;
+    for (const t of titres || []) { const mt = motsDe(t); if (mt.size >= 3) score = Math.max(score, part(mt, ma) * 0.95); }
+    return { art, score };
+  }).filter(x => x.score >= 0.75).sort((x, y) => y.score - x.score).map(x => x.art);
+}
+
+const hote = url => (String(url || '').match(/^https?:\/\/([^\/?#]+)/i) || ['', ''])[1].toLowerCase().replace(/^(www|m)\./, '');
+/** Ce lien (ou ce magasin) est-il déjà suivi dans cet article ? */
+export const dejaSuivi = (art, url) => !!art && art.magasins.some(a => a.url === url || hote(a.url) === hote(url));
+
 /** Lignes du serveur -> articles. magasins est dans l'ordre d'ajout (= ordre des couleurs). */
 export function regrouper(lignes) {
   const g = new Map();
