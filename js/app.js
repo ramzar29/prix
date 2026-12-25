@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin, semblables, dejaSuivi } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v17';
+const VERSION_APP = 'Prix · v18';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -29,6 +29,7 @@ let coches = new Set();   // url des résultats cochés
 let ajoutRecherche = false; // ajout des résultats cochés en cours
 let proches = [];         // articles de la liste qui ressemblent à la recherche
 let cible = '';           // article à compléter (id du groupe), '' = créer un nouvel article
+let visibles = 5;         // nombre de résultats montrés (bouton « Montrer 5 autres »)
 
 // ------------------------------------------------------------------ outils
 
@@ -241,10 +242,11 @@ async function lancerRecherche() {
   const q = recherche.trim();
   if (q.length < 3) { toast('Écris au moins 3 lettres (ex. : vivoactive 6).'); return; }
   if (!navigator.onLine) { toast('Pas de connexion au réseau.'); return; }
-  rechercheEnCours = true; resultats = null; coches = new Set(); afficher();
+  rechercheEnCours = true; resultats = null; coches = new Set(); visibles = 5; afficher();
   try {
     const rep = await appeler('chercher', { q });
-    resultats = rep.resultats || [];
+    // D'abord les magasins avec un prix (du moins cher au plus cher), puis ceux à voir sur le site.
+    resultats = (rep.resultats || []).slice().sort((a, b) => (nb(a.prix) ?? Infinity) - (nb(b.prix) ?? Infinity));
     proches = semblables(q, resultats.map(r => r.titre), regrouper(donnees.articles)).slice(0, 4);
     cible = proches.length ? proches[0].id : ''; // par défaut : compléter l'article semblable
     donnees.recherche = { ...(donnees.recherche || {}), active: true, compteur: rep.compteur || null };
@@ -319,7 +321,7 @@ function blocRecherche() {
     resultats && resultats.length ? h('div', { class: 'resultats' },
       choixArticle(),
       h('div', { class: 'petit' }, articleCible() ? 'Coche les magasins à ajouter à cet article.' : 'Coche les magasins à suivre : ils seront ajoutés comme un seul article.'),
-      resultats.map(r => dejaSuivi(articleCible(), r.url)
+      resultats.slice(0, visibles).map(r => dejaSuivi(articleCible(), r.url)
         ? h('div', { class: 'resultat suivi' },
           h('input', { type: 'checkbox', checked: true, disabled: true, 'aria-label': 'Déjà suivi' }),
           h('div', { class: 'resultat-texte' },
@@ -333,8 +335,11 @@ function blocRecherche() {
             h('strong', {}, r.magasin),
             h('span', { class: 'carte-prix' }, nb(r.prix) !== null ? argent(nb(r.prix)) + (r.devise && r.devise !== 'CAD' ? ' ' + r.devise : '') : '—')),
           h('div', { class: 'petit resultat-titre' }, r.titre),
-          r.bloque ? h('div', { class: 'petit orange' }, nb(r.prix) !== null ? 'Prix vu par Google : à vérifier sur le site' : 'Prix à voir sur le site') : null,
+          r.bloque ? h('div', { class: 'petit orange' }, nb(r.prix) !== null ? 'Prix trouvé par Google' : 'Prix à voir sur le site') : null,
           /^https:\/\//.test(r.url) ? h('a', { href: r.url, target: '_blank', rel: 'noopener', class: 'petit', onclick: e => e.stopPropagation() }, 'Voir le site ↗') : null))),
+      resultats.length > visibles ? h('button', { class: 'secondaire', onclick: () => { visibles += 5; afficher(); } },
+        'Montrer ' + Math.min(5, resultats.length - visibles) + ' autre' + (resultats.length - visibles > 1 ? 's' : '') +
+        ' (' + (resultats.length - visibles) + ' de plus)') : null,
       h('div', { class: 'deux-boutons' },
         h('button', { class: 'principal', disabled: ajoutRecherche || !coches.size, onclick: ajouterCoches },
           ajoutRecherche ? 'Ajout…' : coches.size ? 'Ajouter (' + coches.size + ')' : 'Ajouter'),
