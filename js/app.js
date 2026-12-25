@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v15';
+const VERSION_APP = 'Prix · v16';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -22,6 +22,11 @@ let creation = null;      // lien « Partager l'app » ouvert : { u, c } -> écr
 let ajoutEnCours = false;
 let rappelsOccupes = false; // activation ou essai des notifications en cours
 let saisie = '';          // texte de la case « lien » (gardé entre deux affichages)
+let recherche = '';       // texte de la case « chercher un article »
+let rechercheEnCours = false;
+let resultats = null;     // résultats de la dernière recherche : [{ url, titre, magasin, prix, devise, bloque }]
+let coches = new Set();   // url des résultats cochés
+let ajoutRecherche = false; // ajout des résultats cochés en cours
 
 // ------------------------------------------------------------------ outils
 
@@ -80,6 +85,11 @@ function messageErreur(e) {
   if (m === 'reserve-principale') return 'Seule la liste principale peut faire ça.';
   if (m === 'nom-manquant') return 'Écris le nom de la liste et ton prénom.';
   if (m === 'liste-introuvable') return 'Cette liste n\'existe plus.';
+  if (m === 'recherche-non-configuree') return 'La recherche n\'est pas encore activée : Réglages › Recherche d\'articles (liste principale).';
+  if (m === 'recherche-epuisee') return 'Limite de recherches du mois atteinte. Elle revient au début du mois prochain.';
+  if (m === 'cle-recherche-invalide') return 'Clé de recherche refusée par SerpApi : vérifie-la et colle-la de nouveau.';
+  if (m === 'recherche-indisponible') return 'Le service de recherche ne répond pas. Réessaie plus tard.';
+  if (m === 'recherche-trop-courte') return 'Écris au moins 3 lettres (ex. : vivoactive 6).';
   if (m === 'serveur-occupe') return 'Le serveur est occupé : réessaie dans une minute.';
   if (m === 'app-pas-prete') return 'L\'app n\'est pas prête : ferme-la complètement, rouvre-la, puis réessaie.';
   if (/push service|Registration failed/i.test(m)) return 'Le service de notifications de Chrome ne répond pas. Réessaie plus tard.';
@@ -167,7 +177,7 @@ async function charger() {
     const rep = await appeler('liste');
     donnees = { articles: rep.articles, historique: rep.historique, utilisateurs: rep.utilisateurs, heure: rep.heure,
       heures: rep.heures || donnees.heures, principale: rep.principale !== false, nomListe: rep.nomListe || '',
-      codePartage: rep.codePartage || '', listes: rep.listes || [] };
+      codePartage: rep.codePartage || '', listes: rep.listes || [], recherche: rep.recherche || null };
     cache.set(donnees);
     erreur = null;
   } catch (e) {
@@ -220,6 +230,115 @@ async function ajouter(url, nom = '', groupe = '') {
   } finally { afficher(); }
 }
 
+// ------------------------------------------------------------------ recherche d'un article sur internet
+
+const texteCompteur = c => c && c.total ? c.utilise + ' / ' + c.total + ' recherches ce mois-ci' : '';
+
+async function lancerRecherche() {
+  if (rechercheEnCours) return;
+  const q = recherche.trim();
+  if (q.length < 3) { toast('Écris au moins 3 lettres (ex. : vivoactive 6).'); return; }
+  if (!navigator.onLine) { toast('Pas de connexion au réseau.'); return; }
+  rechercheEnCours = true; resultats = null; coches = new Set(); afficher();
+  try {
+    const rep = await appeler('chercher', { q });
+    resultats = rep.resultats || [];
+    donnees.recherche = { ...(donnees.recherche || {}), active: true, compteur: rep.compteur || null };
+    cache.set(donnees);
+    if (!resultats.length) toast('Aucun magasin trouvé. Essaie avec d\'autres mots.', 5000);
+  } catch (e) {
+    toast(messageErreur(e), 7000);
+  } finally { rechercheEnCours = false; afficher(); }
+}
+
+/** Nom de l'article : le titre de la page sans « | Best Buy Canada », « : Amazon.ca »… */
+const nomPropre = t => String(t || '').split(/\s[|–—]\s|\s:\s/)[0].trim().slice(0, 150);
+
+/** Ajoute les résultats cochés comme UN article avec plusieurs magasins. */
+async function ajouterCoches() {
+  if (ajoutRecherche || !resultats) return;
+  const choisis = resultats.filter(r => coches.has(r.url));
+  if (!choisis.length) { toast('Coche au moins un magasin.'); return; }
+  ajoutRecherche = true; afficher();
+  let groupe = '', faits = 0;
+  try {
+    for (const r of choisis) {
+      toast('Ajout ' + (faits + 1) + ' / ' + choisis.length + ' : ' + r.magasin + '…', 20000);
+      const rep = await appeler('ajouter', { url: r.url, nom: groupe ? '' : (nomPropre(r.titre) || recherche.trim()),
+        par: config.moi || '', ...(groupe ? { groupe } : {}) });
+      remplacerArticle(rep.article);
+      if (!groupe) groupe = groupeDe(rep.article);
+      faits++;
+    }
+    toast(faits + (faits > 1 ? ' magasins ajoutés ✓' : ' magasin ajouté ✓'), 4000);
+    resultats = null; coches = new Set(); recherche = '';
+  } catch (e) {
+    toast((faits ? faits + ' ajouté(s), puis : ' : '') + messageErreur(e), 7000);
+  } finally {
+    ajoutRecherche = false;
+    afficher();
+    charger();
+  }
+}
+
+function blocRecherche() {
+  const champ = h('input', { id: 'champ-recherche', type: 'text', placeholder: 'Ou cherche un article : vivoactive 6', autocomplete: 'off', enterkeyhint: 'search',
+    oninput: e => { recherche = e.target.value; },
+    onkeydown: e => { if (e.key === 'Enter') { recherche = champ.value; lancerRecherche(); } } });
+  champ.value = recherche;
+  const compteur = texteCompteur(donnees.recherche && donnees.recherche.compteur);
+  return h('div', { class: 'recherche' },
+    h('div', { class: 'recherche-ligne' },
+      champ,
+      h('button', { class: 'secondaire', disabled: rechercheEnCours, onclick: () => { recherche = champ.value; lancerRecherche(); } },
+        rechercheEnCours ? 'Recherche…' : '🔎 Chercher')),
+    compteur ? h('div', { class: 'compteur' }, compteur) : null,
+    rechercheEnCours ? h('p', { class: 'petit' }, 'Recherche des magasins et de leurs prix… (10 à 30 secondes)') : null,
+    resultats && resultats.length ? h('div', { class: 'resultats' },
+      h('div', { class: 'petit' }, 'Coche les magasins à suivre : ils seront ajoutés comme un seul article.'),
+      resultats.map(r => h('label', { class: 'resultat' },
+        h('input', { type: 'checkbox', checked: coches.has(r.url), disabled: ajoutRecherche,
+          onchange: e => { if (e.target.checked) coches.add(r.url); else coches.delete(r.url); afficher(); } }),
+        h('div', { class: 'resultat-texte' },
+          h('div', { class: 'resultat-haut' },
+            h('strong', {}, r.magasin),
+            h('span', { class: 'carte-prix' }, nb(r.prix) !== null ? argent(nb(r.prix)) + (r.devise && r.devise !== 'CAD' ? ' ' + r.devise : '') : '—')),
+          h('div', { class: 'petit resultat-titre' }, r.titre),
+          r.bloque ? h('div', { class: 'petit orange' }, nb(r.prix) !== null ? 'Prix vu par Google : à vérifier sur le site' : 'Prix à voir sur le site') : null,
+          /^https:\/\//.test(r.url) ? h('a', { href: r.url, target: '_blank', rel: 'noopener', class: 'petit', onclick: e => e.stopPropagation() }, 'Voir le site ↗') : null))),
+      h('div', { class: 'deux-boutons' },
+        h('button', { class: 'principal', disabled: ajoutRecherche || !coches.size, onclick: ajouterCoches },
+          ajoutRecherche ? 'Ajout…' : coches.size ? 'Ajouter (' + coches.size + ')' : 'Ajouter'),
+        h('button', { class: 'secondaire', disabled: ajoutRecherche, onclick: () => { resultats = null; coches = new Set(); afficher(); } }, 'Fermer'))) : null);
+}
+
+let cleOccupee = false; // enregistrement de la clé de recherche en cours
+
+/** Réglage (liste principale) : clé SerpApi gardée sur le serveur, jamais réaffichée. */
+function reglageRecherche() {
+  const r = donnees.recherche || {};
+  const champ = h('input', { type: 'password', placeholder: 'Colle ici ta clé SerpApi', autocomplete: 'off' });
+  const enregistrer = async cle => {
+    if (cleOccupee) return;
+    cleOccupee = true; afficher();
+    try {
+      const rep = await appeler('cleRecherche', { cle });
+      donnees.recherche = { active: !!cle, compteur: rep.compteur || null }; cache.set(donnees);
+      toast(cle ? 'Recherche activée ✓' : 'Clé retirée');
+    } catch (e) { toast(messageErreur(e), 7000); }
+    cleOccupee = false; afficher();
+  };
+  return h('div', { class: 'ligne-reglage empile' },
+    h('div', {}, h('strong', {}, 'Recherche d\'articles'),
+      h('div', { class: 'petit' }, r.active
+        ? 'Activée ✓' + (texteCompteur(r.compteur) ? ' · ' + texteCompteur(r.compteur) : '') + '. Commune à toute la famille.'
+        : 'Crée un compte gratuit sur serpapi.com (250 recherches par mois), copie « Your Private API Key », puis colle-la ici.')),
+    h('div', { class: 'recherche-ligne' }, champ,
+      h('button', { class: 'principal', disabled: cleOccupee, onclick: () => { const v = champ.value.trim(); if (!v) { toast('Colle d\'abord la clé.'); return; } enregistrer(v); } },
+        cleOccupee ? '…' : 'Enregistrer')),
+    r.active ? h('button', { class: 'danger', disabled: cleOccupee, onclick: () => { if (confirm('Retirer la clé ? La recherche ne marchera plus.')) enregistrer(''); } }, 'Retirer la clé') : null);
+}
+
 /** Met les magasins de l'article « groupe » dans l'article « vers ». */
 async function joindre(groupe, vers) {
   const rep = await action('joindre', { groupe, vers }, 'Articles réunis ✓');
@@ -253,7 +372,7 @@ function afficher() {
   const avant = racine.querySelector('.feuille');
   const garder = avant && avant.dataset.cle === cleFeuille() ? { y: avant.scrollTop, hist: !!avant.querySelector('details[open]') } : null;
   const actif = document.activeElement;
-  const idFocus = actif && actif.id === 'champ-lien' ? actif.id : null;
+  const idFocus = actif && (actif.id === 'champ-lien' || actif.id === 'champ-recherche') ? actif.id : null;
   racine.replaceChildren();
   if (creation && !config.configure) racine.append(ecranCreation());
   else if (!config.configure) racine.append(ecranConfiguration());
@@ -435,6 +554,7 @@ function ecranPrincipal() {
         h('div', { class: 'ajout-boutons' },
           navigator.clipboard && navigator.clipboard.readText ? h('button', { class: 'principal', onclick: coller }, '📋 Coller')
             : h('button', { class: 'principal', onclick: valider }, 'Ajouter'))),
+      blocRecherche(),
       erreur ? h('p', { class: 'alerte' }, erreur) : null,
       h('div', { class: 'puces filtres' },
         puce('tous', 'Tous (' + articles.length + ')'),
@@ -783,6 +903,7 @@ function ecranReglages() {
           h('button', { class: 'principal', onclick: partagerApp }, 'Partager le lien'),
           h('button', { class: 'secondaire', onclick: () => { if (!donnees.codePartage) { toast('Actualise d\'abord la liste (↻), puis réessaie.'); return; } fenetre = 'qr-app'; afficher(); } }, 'Code QR'))),
       donnees.principale === false ? null : reglageListes(),
+      donnees.principale === false ? null : reglageRecherche(),
       reglageRappels(),
       reglageVerification(),
       h('div', { class: 'ligne-reglage' },
