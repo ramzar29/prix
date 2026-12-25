@@ -57,14 +57,23 @@ export async function appeler(action, donnees = {}, api = config.api, jeton = co
 
 async function appelerUneFois(action, donnees, api, jeton, options) {
   if (!api || !jeton) throw new Error('non-configure');
-  const rep = await fetch(api, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ jeton, action, ...donnees }),
-    redirect: 'follow', ...options
-  });
-  if (!rep.ok) throw new Error('HTTP ' + rep.status);
-  const json = await rep.json();
+  // Délai maximum : un site qui ne répond pas ne doit pas laisser l'app attendre sans fin.
+  const arret = new AbortController();
+  const minuterie = setTimeout(() => arret.abort(), action === 'chercher' ? 90000 : 60000);
+  let rep, json;
+  try {
+    rep = await fetch(api, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ jeton, action, ...donnees }),
+      redirect: 'follow', signal: arret.signal, ...options
+    });
+    if (!rep.ok) throw new Error('HTTP ' + rep.status);
+    json = await rep.json();
+  } catch (e) {
+    if (arret.signal.aborted) throw new Error('delai-depasse');
+    throw e;
+  } finally { clearTimeout(minuterie); }
   if (!json.ok) throw new Error(json.erreur || 'erreur-serveur');
   return json;
 }

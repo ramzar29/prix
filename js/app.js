@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin, semblables, dejaSuivi } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v19';
+const VERSION_APP = 'Prix · v20';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -97,6 +97,7 @@ function messageErreur(e) {
   if (m === 'recherche-indisponible') return 'Le service de recherche ne répond pas. Réessaie plus tard.';
   if (m === 'recherche-trop-courte') return 'Écris au moins 3 lettres (ex. : vivoactive 6).';
   if (m === 'serveur-occupe') return 'Le serveur est occupé : réessaie dans une minute.';
+  if (m === 'delai-depasse') return 'Le site ne répond pas. Réessaie plus tard, ou entre le prix avec « ✏️ J\'ai vu le prix ».';
   if (m === 'app-pas-prete') return 'L\'app n\'est pas prête : ferme-la complètement, rouvre-la, puis réessaie.';
   if (/push service|Registration failed/i.test(m)) return 'Le service de notifications de Chrome ne répond pas. Réessaie plus tard.';
   if (/^envoi-refuse/.test(m)) return 'L\'envoi a échoué : ' + m.replace('envoi-refuse ', '');
@@ -825,7 +826,13 @@ function ligneMagasin(a, couleur, art) {
         h('button', { class: 'secondaire', onclick: async e => {
           e.currentTarget.disabled = true; e.currentTarget.textContent = 'Lecture…';
           const rep = await action('verifier', { id: a.id, par: config.moi });
-          if (rep) { toast(nb(rep.article.prix) && rep.article.statut === 'ok' ? 'Prix : ' + prixMagasin(rep.article) : 'Prix toujours à vérifier'); charger(); }
+          if (rep) {
+            const r = rep.article;
+            toast(nb(r.prix) && r.statut === 'ok' ? 'Prix : ' + prixMagasin(r)
+              : (r.raison === 'Le site bloque la lecture automatique' ? nomMagasin(r) + ' bloque la lecture automatique'
+                : 'Prix introuvable') + ' : regarde le prix sur le site, puis touche « ✏️ J\'ai vu le prix ».', 7000);
+            charger();
+          }
         } }, 'Relire le prix'),
         seul ? null : h('button', { class: 'danger large', onclick: async () => {
           if (!confirm('Retirer ' + nomMagasin(a) + ' de « ' + art.nom + ' » ?')) return;
