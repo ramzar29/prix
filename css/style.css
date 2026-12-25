@@ -257,6 +257,13 @@ input.champ-prix { flex: 1; min-width: 0; font-size: 28px; font-weight: 700; tex
 .recherche { display: grid; gap: 6px; margin-bottom: 12px; }
 .recherche-ligne { display: flex; gap: 8px; }
 .recherche-ligne > input { flex: 1; min-width: 0; }
+.nom-article { display: grid; gap: 4px; }
+.progression { display: grid; gap: 4px; padding: 8px 10px; border-radius: 10px; background: var(--accent-pale); }
+.progression-piste { height: 8px; border-radius: 4px; background: var(--surface); overflow: hidden; }
+.progression-barre { height: 100%; background: var(--accent); transition: width .3s; }
+.progression.fini .progression-barre { background: #2e7d32; }
+.progression.erreur { background: #fdecea; color: #8a1c12; }
+.progression.erreur .progression-barre { background: #c62828; }
 .compteur { font-size: 11px; color: var(--doux); text-align: right; overflow-wrap: anywhere; padding-right: 2px; }
 .resultats { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--ligne); border-radius: 14px; background: var(--surface); }
 .resultat { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--ligne); }

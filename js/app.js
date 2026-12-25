@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin, semblables, dejaSuivi } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v18';
+const VERSION_APP = 'Prix · v19';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -30,6 +30,8 @@ let ajoutRecherche = false; // ajout des résultats cochés en cours
 let proches = [];         // articles de la liste qui ressemblent à la recherche
 let cible = '';           // article à compléter (id du groupe), '' = créer un nouvel article
 let visibles = 5;         // nombre de résultats montrés (bouton « Montrer 5 autres »)
+let nomArticle = '';      // nom du nouvel article créé par la recherche (pré-rempli avec la recherche)
+let progression = null;   // barre d'ajout : { fait, total, magasin, erreur, fini }
 
 // ------------------------------------------------------------------ outils
 
@@ -53,7 +55,8 @@ const argent = v => (v === null || v === undefined || v === '' || isNaN(Number(v
   : Number(v).toLocaleString('fr-CA', { style: 'currency', currency: 'CAD' });
 const nb = v => (v === '' || v === null || v === undefined || isNaN(Number(v))) ? null : Number(v);
 /** Prix d'un magasin ; la devise est écrite si ce n'est pas le dollar canadien. */
-const prixMagasin = a => argent(a.prix) + (nb(a.prix) !== null && a.devise && a.devise !== 'CAD' ? ' ' + a.devise : '');
+const autreDevise = d => /^[A-Z]{3}$/.test(d || '') && d !== 'CAD' ? ' ' + d : ''; // « $ » seul = dollar canadien
+const prixMagasin = a => argent(a.prix) + (nb(a.prix) !== null ? autreDevise(a.devise) : '');
 const jour = d => d ? new Date(d).toLocaleDateString('fr-CA', { day: 'numeric', month: 'short', year: new Date(d).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined }) : '';
 const heure = d => d ? new Date(d).toLocaleString('fr-CA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 /** « 49,99 $ », « 1 234,56 », « $49.99 » -> 49.99 (null si incompris). */
@@ -242,7 +245,8 @@ async function lancerRecherche() {
   const q = recherche.trim();
   if (q.length < 3) { toast('Écris au moins 3 lettres (ex. : vivoactive 6).'); return; }
   if (!navigator.onLine) { toast('Pas de connexion au réseau.'); return; }
-  rechercheEnCours = true; resultats = null; coches = new Set(); visibles = 5; afficher();
+  rechercheEnCours = true; resultats = null; coches = new Set(); visibles = 5; progression = null; afficher();
+  nomArticle = q.charAt(0).toUpperCase() + q.slice(1);
   try {
     const rep = await appeler('chercher', { q });
     // D'abord les magasins avec un prix (du moins cher au plus cher), puis ceux à voir sur le site.
@@ -266,21 +270,32 @@ async function ajouterCoches() {
   const art = articleCible();
   const choisis = resultats.filter(r => coches.has(r.url) && !dejaSuivi(art, r.url));
   if (!choisis.length) { toast('Coche au moins un magasin.'); return; }
-  ajoutRecherche = true; afficher();
+  const nom = (nomArticle.trim() || recherche.trim()).slice(0, 150);
+  ajoutRecherche = true;
   let groupe = art ? art.id : '', faits = 0;
+  progression = { fait: 0, total: choisis.length, magasin: choisis[0].magasin };
+  afficher();
   try {
     for (const r of choisis) {
-      toast('Ajout ' + (faits + 1) + ' / ' + choisis.length + ' : ' + r.magasin + '…', 20000);
-      const rep = await appeler('ajouter', { url: r.url, nom: groupe ? '' : (nomPropre(r.titre) || recherche.trim()),
-        par: config.moi || '', ...(groupe ? { groupe } : {}) });
+      progression = { fait: faits, total: choisis.length, magasin: r.magasin };
+      afficher();
+      // Le prix de la recherche est envoyé : le serveur ne relit pas la page (plus rapide, aucun site ne fait attendre).
+      const rep = await appeler('ajouter', { url: r.url, nom: groupe ? '' : (nom || nomPropre(r.titre)),
+        par: config.moi || '', ...(groupe ? { groupe } : {}),
+        ...(nb(r.prix) !== null ? { prix: nb(r.prix), devise: r.devise || '' } : {}) });
       remplacerArticle(rep.article);
       if (!groupe) groupe = groupeDe(rep.article);
+      // En cas d'arrêt, « Ajouter » reprend avec les magasins restants, dans le même article.
+      coches.delete(r.url); cible = groupe;
       faits++;
     }
-    toast(faits + (faits > 1 ? ' magasins ajoutés' : ' magasin ajouté') + (art ? ' à « ' + art.nom.slice(0, 40) + ' » ✓' : ' ✓'), 5000);
-    resultats = null; coches = new Set(); recherche = ''; proches = []; cible = '';
+    progression = { fait: faits, total: choisis.length, fini: true,
+      magasin: (faits > 1 ? faits + ' magasins ajoutés' : '1 magasin ajouté') + (art ? ' à « ' + art.nom.slice(0, 40) + ' »' : '') + ' ✓' };
+    const fin = progression;
+    setTimeout(() => { if (progression === fin) { progression = null; afficher(); } }, 6000);
+    resultats = null; coches = new Set(); recherche = ''; proches = []; cible = ''; nomArticle = '';
   } catch (e) {
-    toast((faits ? faits + ' ajouté(s), puis : ' : '') + messageErreur(e), 7000);
+    progression = { ...progression, fait: faits, erreur: messageErreur(e) };
   } finally {
     ajoutRecherche = false;
     afficher();
@@ -333,17 +348,41 @@ function blocRecherche() {
         h('div', { class: 'resultat-texte' },
           h('div', { class: 'resultat-haut' },
             h('strong', {}, r.magasin),
-            h('span', { class: 'carte-prix' }, nb(r.prix) !== null ? argent(nb(r.prix)) + (r.devise && r.devise !== 'CAD' ? ' ' + r.devise : '') : '—')),
+            h('span', { class: 'carte-prix' }, nb(r.prix) !== null ? argent(nb(r.prix)) + autreDevise(r.devise) : '—')),
           h('div', { class: 'petit resultat-titre' }, r.titre),
           r.bloque ? h('div', { class: 'petit orange' }, nb(r.prix) !== null ? 'Prix trouvé par Google' : 'Prix à voir sur le site') : null,
           /^https:\/\//.test(r.url) ? h('a', { href: r.url, target: '_blank', rel: 'noopener', class: 'petit', onclick: e => e.stopPropagation() }, 'Voir le site ↗') : null))),
       resultats.length > visibles ? h('button', { class: 'secondaire', onclick: () => { visibles += 5; afficher(); } },
         'Montrer ' + Math.min(5, resultats.length - visibles) + ' autre' + (resultats.length - visibles > 1 ? 's' : '') +
         ' (' + (resultats.length - visibles) + ' de plus)') : null,
+      articleCible() ? null : h('label', { class: 'nom-article' },
+        h('span', { class: 'petit' }, 'Nom de l\'article'),
+        champNom()),
+      progression && !progression.fini ? barreProgression() : null,
       h('div', { class: 'deux-boutons' },
         h('button', { class: 'principal', disabled: ajoutRecherche || !coches.size, onclick: ajouterCoches },
           ajoutRecherche ? 'Ajout…' : coches.size ? 'Ajouter (' + coches.size + ')' : 'Ajouter'),
-        h('button', { class: 'secondaire', disabled: ajoutRecherche, onclick: () => { resultats = null; coches = new Set(); proches = []; cible = ''; afficher(); } }, 'Fermer'))) : null);
+        h('button', { class: 'secondaire', disabled: ajoutRecherche, onclick: () => { resultats = null; coches = new Set(); proches = []; cible = ''; progression = null; afficher(); } }, 'Fermer'))) : null,
+    progression && progression.fini ? barreProgression() : null);
+}
+
+function champNom() {
+  const c = h('input', { id: 'champ-nom-article', type: 'text', maxlength: '150', autocomplete: 'off', disabled: ajoutRecherche,
+    oninput: e => { nomArticle = e.target.value; } });
+  c.value = nomArticle;
+  return c;
+}
+
+/** Barre d'ajout des magasins : reste affichée pendant tout l'ajout. */
+function barreProgression() {
+  const p = progression;
+  const pct = Math.round(100 * (p.fini ? p.total : p.fait) / Math.max(1, p.total));
+  const texte = p.fini ? p.magasin
+    : p.erreur ? 'Arrêté à ' + p.magasin + ' (' + p.fait + ' / ' + p.total + ' ajoutés) : ' + p.erreur
+      : 'Ajout de ' + p.total + (p.total > 1 ? ' magasins' : ' magasin') + '… ' + (p.fait + 1) + ' / ' + p.total + ' · ' + p.magasin;
+  return h('div', { class: 'progression' + (p.erreur ? ' erreur' : p.fini ? ' fini' : ''), role: 'status' },
+    h('div', { class: 'progression-piste' }, h('div', { class: 'progression-barre', style: 'width:' + pct + '%' })),
+    h('div', { class: 'petit' }, texte));
 }
 
 let cleOccupee = false; // enregistrement de la clé de recherche en cours
@@ -406,7 +445,7 @@ function afficher() {
   const avant = racine.querySelector('.feuille');
   const garder = avant && avant.dataset.cle === cleFeuille() ? { y: avant.scrollTop, hist: !!avant.querySelector('details[open]') } : null;
   const actif = document.activeElement;
-  const idFocus = actif && (actif.id === 'champ-lien' || actif.id === 'champ-recherche') ? actif.id : null;
+  const idFocus = actif && (actif.id === 'champ-lien' || actif.id === 'champ-recherche' || actif.id === 'champ-nom-article') ? actif.id : null;
   racine.replaceChildren();
   if (creation && !config.configure) racine.append(ecranCreation());
   else if (!config.configure) racine.append(ecranConfiguration());
@@ -750,7 +789,7 @@ function ecranDetail() {
         h('ol', { class: 'historique' }, hist.map(p => h('li', {},
           h('span', {}, h('span', { class: 'puce-magasin', style: 'background:' + couleur(p.a) }), jour(p.date) + ' · ' + nomMagasin(p.a)),
           h('strong', {}, argent(p.prix)),
-          h('span', { class: 'petit' }, [p.dispo === 'rupture' ? 'rupture' : '', p.source === 'claude' ? 'lu par Claude' : '',
+          h('span', { class: 'petit' }, [p.dispo === 'rupture' ? 'rupture' : '', p.source === 'claude' ? 'lu par Claude' : '', p.source === 'recherche' ? 'prix de la recherche' : '',
             p.source === 'manuel' ? 'entré par ' + (p.par || '?') : ''].filter(Boolean).join(' · ')))))) : null,
       h('p', { class: 'petit' }, (art.ajoutePar ? 'Ajouté par ' + art.ajoutePar + ' le ' : 'Ajouté le ') + jour(art.ajouteLe))));
 }
