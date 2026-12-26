@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin, semblables, dejaSuivi } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v22';
+const VERSION_APP = 'Prix · v23';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -1004,13 +1004,15 @@ function ligneMagasin(a, couleur, art) {
       onclick: () => { magasinOuvert = magasinOuvert === a.id ? null : a.id; afficher(); } },
       h('span', { class: 'puce-magasin', style: 'background:' + couleur }),
       h('span', { class: 'magasin-nom' }, nomMagasin(a),
-        h('span', { class: 'petit' + (a.statut === 'a-verifier' ? ' orange' : '') }, etat)),
+        h('span', { class: 'petit' + (a.statut === 'a-verifier' ? ' orange' : '') }, etat),
+        a.promo && !ouvert ? h('span', { class: 'petit promo-court' }, '🏷️ ' + a.promo.split(' · ')[0]) : null),
       a.dispo === 'rupture' ? h('span', { class: 'etiquette rouge' }, 'Rupture') : null,
       h('strong', {}, prixMagasin(a)),
       seul ? null : h('span', { class: 'fleche', 'aria-hidden': 'true' }, ouvert ? '▴' : '▾')),
     !ouvert ? null : h('div', {},
       a.statut === 'a-verifier' ? h('p', { class: 'alerte douce' },
         (a.raison || 'Prix introuvable') + '. Ouvre la page puis touche « J\'ai vu le prix » pour l\'entrer toi-même.') : null,
+      a.promo ? h('p', { class: 'promo' }, '🏷️ ' + a.promo) : null,
       a.note ? h('p', { class: 'petit' }, 'Note : ' + a.note) : null,
       h('div', { class: 'actions' },
         lien ? h('a', { class: 'bouton principal', href: lien, target: '_blank', rel: 'noopener noreferrer' }, 'Ouvrir chez ' + nomMagasin(a) + ' ↗') : null,

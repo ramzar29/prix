@@ -292,3 +292,6 @@ input.champ-prix { flex: 1; min-width: 0; font-size: 28px; font-weight: 700; tex
 .choix-personne.gris { opacity: .6; }
 .lien-discret { border: 0; background: none; color: var(--doux); text-decoration: underline; min-height: 36px; }
 .item-partage { cursor: default; }
+
+.promo { margin: 6px 0; padding: 6px 10px; border-radius: 8px; background: var(--accent-pale); color: var(--accent); font-size: 14px; }
+.promo-court { display: block; color: var(--accent); }
