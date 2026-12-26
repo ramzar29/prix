@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin, semblables, dejaSuivi } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v21';
+const VERSION_APP = 'Prix · v22';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -104,6 +104,7 @@ function messageErreur(e) {
   if (m === 'proprietaire') return 'Tu as créé cet item : supprime-le plutôt (menu ⋮).';
   if (m === 'lien-item-invalide') return 'Ce lien d\'item n\'est plus valide : demande un nouveau lien.';
   if (m === 'invitation-introuvable') return 'Cette invitation n\'existe plus.';
+  if (m === 'ville-introuvable') return 'Ville introuvable : essaie un autre nom (ex. Lavaltrie, Joliette, Repentigny).';
   if (m === 'serveur-occupe') return 'Le serveur est occupé : réessaie dans une minute.';
   if (m === 'delai-depasse') return 'Le site ne répond pas. Réessaie plus tard, ou entre le prix avec « ✏️ J\'ai vu le prix ».';
   if (m === 'app-pas-prete') return 'L\'app n\'est pas prête : ferme-la complètement, rouvre-la, puis réessaie.';
@@ -463,7 +464,8 @@ function blocRecherche() {
     oninput: e => { recherche = e.target.value; },
     onkeydown: e => { if (e.key === 'Enter') { recherche = champ.value; lancerRecherche(); } } });
   champ.value = recherche;
-  const compteur = texteCompteur(donnees.recherche && donnees.recherche.compteur);
+  const ville = nomVille(donnees.recherche && donnees.recherche.ville);
+  const compteur = [ville ? 'Près de ' + ville : '', texteCompteur(donnees.recherche && donnees.recherche.compteur)].filter(Boolean).join(' · ');
   return h('div', { class: 'recherche' },
     h('div', { class: 'recherche-ligne' },
       champ,
@@ -526,6 +528,34 @@ function barreProgression() {
 let cleOccupee = false; // enregistrement de la clé de recherche en cours
 
 /** Réglage (liste principale) : clé SerpApi gardée sur le serveur, jamais réaffichée. */
+const nomVille = v => String(v || '').split(',')[0];
+let villeOccupee = false;
+
+/** Ville de la recherche (une par liste) : les magasins proposés sont autour d'elle. */
+function reglageVille() {
+  const r = donnees.recherche || {};
+  if (!r.active) return null;
+  const champ = h('input', { type: 'text', placeholder: 'Ta ville (ex. Lavaltrie)', autocomplete: 'address-level2', maxlength: 60, 'aria-label': 'Ma ville' });
+  champ.value = nomVille(r.ville);
+  const enregistrer = async () => {
+    const v = champ.value.trim();
+    if (!v) { toast('Écris ta ville.'); return; }
+    if (villeOccupee) return;
+    villeOccupee = true; afficher();
+    try {
+      const rep = await appeler('ville', { ville: v });
+      donnees.recherche = { ...r, ville: rep.ville }; cache.set(donnees);
+      toast('Recherche autour de ' + rep.ville.replace(/,/g, ', ') + ' ✓');
+    } catch (e) { toast(messageErreur(e), 6000); }
+    villeOccupee = false; afficher();
+  };
+  return h('div', { class: 'ligne-reglage empile' },
+    h('div', {}, h('strong', {}, '📍 Ma ville'),
+      h('div', { class: 'petit' }, 'La recherche propose les magasins autour de cette ville' + (r.ville ? ' (en ce moment : ' + r.ville.replace(/,/g, ', ') + ')' : '') + '. Propre à ta liste.')),
+    h('div', { class: 'recherche-ligne' }, champ,
+      h('button', { class: 'principal', disabled: villeOccupee, onclick: enregistrer }, villeOccupee ? '…' : 'Enregistrer')));
+}
+
 function reglageRecherche() {
   const r = donnees.recherche || {};
   const champ = h('input', { type: 'password', placeholder: 'Colle ici ta clé SerpApi', autocomplete: 'off' });
@@ -1145,6 +1175,7 @@ function ecranReglages() {
           h('button', { class: 'secondaire', onclick: () => { if (!donnees.codePartage) { toast('Actualise d\'abord la liste (↻), puis réessaie.'); return; } fenetre = 'qr-app'; afficher(); } }, 'Code QR'))),
       donnees.principale === false ? null : reglageListes(),
       donnees.principale === false ? null : reglageRecherche(),
+      reglageVille(),
       reglageRappels(),
       reglageVerification(),
       h('div', { class: 'ligne-reglage' },
