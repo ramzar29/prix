@@ -278,3 +278,17 @@ input.champ-prix { flex: 1; min-width: 0; font-size: 28px; font-weight: 700; tex
 .choix input[type=radio] { width: 20px; height: 20px; margin-top: 1px; flex: none; }
 .choix.actif { font-weight: 600; }
 .resultat.suivi { opacity: .6; }
+/* Items communs (v21) */
+.etiquette.bleu { color: var(--accent); background: var(--accent-pale); }
+.commun-avec { margin: 4px 0 8px; font-size: 14px; color: var(--accent); }
+.bandeau-partage { display: grid; gap: 8px; margin: 10px 0; }
+.bandeau-ligne { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px;
+  border-radius: 12px; background: var(--accent-pale); }
+.bandeau-boutons { display: flex; gap: 6px; }
+.petit-bouton { min-height: 36px; padding: 4px 12px; font-size: 14px; }
+.choix-personnes { display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; }
+.choix-personne { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--ligne); border-radius: 12px; }
+.choix-personne input { width: 22px; height: 22px; flex: none; }
+.choix-personne.gris { opacity: .6; }
+.lien-discret { border: 0; background: none; color: var(--doux); text-decoration: underline; min-height: 36px; }
+.item-partage { cursor: default; }

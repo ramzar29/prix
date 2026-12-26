@@ -1,11 +1,11 @@
 // Suivi de prix — interface.
-import { config, cache, attente, appeler, lienInvitation, lienPartageApp, lireInvitation, lireCreation, extraireLien } from './api.js';
+import { config, cache, attente, appeler, lienInvitation, lienPartageApp, lienItem, lireInvitation, lireCreation, lireItem, extraireLien } from './api.js';
 import qrcode from './qrcode.js';
 import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin, semblables, dejaSuivi } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v20';
+const VERSION_APP = 'Prix · v21';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -32,6 +32,10 @@ let cible = '';           // article à compléter (id du groupe), '' = créer u
 let visibles = 5;         // nombre de résultats montrés (bouton « Montrer 5 autres »)
 let nomArticle = '';      // nom du nouvel article créé par la recherche (pré-rempli avec la recherche)
 let progression = null;   // barre d'ajout : { fait, total, magasin, erreur, fini }
+let itemLien = null;      // lien d'un item commun ouvert : { u, c }
+let apercu = null;        // ce que montre ce lien sur l'écran « Crée ta liste » : { nom, magasins, dePar } ou { erreur }
+const invitationsVues = new Set(); // invitations dont la fenêtre a été fermée (« Plus tard ») : bandeau seulement
+let fenetrePartageOuverte = false;
 
 // ------------------------------------------------------------------ outils
 
@@ -96,6 +100,10 @@ function messageErreur(e) {
   if (m === 'cle-recherche-invalide') return 'Clé de recherche refusée par SerpApi : vérifie-la et colle-la de nouveau.';
   if (m === 'recherche-indisponible') return 'Le service de recherche ne répond pas. Réessaie plus tard.';
   if (m === 'recherche-trop-courte') return 'Écris au moins 3 lettres (ex. : vivoactive 6).';
+  if (m === 'pas-proprietaire') return 'Seule la personne qui a créé cet item peut faire ça. Tu peux t\'en retirer : menu ⋮ › « Me retirer de cet item ».';
+  if (m === 'proprietaire') return 'Tu as créé cet item : supprime-le plutôt (menu ⋮).';
+  if (m === 'lien-item-invalide') return 'Ce lien d\'item n\'est plus valide : demande un nouveau lien.';
+  if (m === 'invitation-introuvable') return 'Cette invitation n\'existe plus.';
   if (m === 'serveur-occupe') return 'Le serveur est occupé : réessaie dans une minute.';
   if (m === 'delai-depasse') return 'Le site ne répond pas. Réessaie plus tard, ou entre le prix avec « ✏️ J\'ai vu le prix ».';
   if (m === 'app-pas-prete') return 'L\'app n\'est pas prête : ferme-la complètement, rouvre-la, puis réessaie.';
@@ -184,7 +192,8 @@ async function charger() {
     const rep = await appeler('liste');
     donnees = { articles: rep.articles, historique: rep.historique, utilisateurs: rep.utilisateurs, heure: rep.heure,
       heures: rep.heures || donnees.heures, principale: rep.principale !== false, nomListe: rep.nomListe || '',
-      codePartage: rep.codePartage || '', listes: rep.listes || [], recherche: rep.recherche || null };
+      codePartage: rep.codePartage || '', listes: rep.listes || [], recherche: rep.recherche || null,
+      invitations: rep.invitations || [] };
     cache.set(donnees);
     erreur = null;
   } catch (e) {
@@ -192,6 +201,134 @@ async function charger() {
   } finally {
     chargement = false; afficher();
   }
+  montrerPartages();
+}
+
+// ------------------------------------------------------------------ items communs
+
+/** Partage un lien : menu du téléphone (texto, Messenger…), sinon copié. */
+async function partagerLien(lien, texte) {
+  try {
+    if (navigator.share) { await navigator.share({ title: 'Suivi de prix', text: texte, url: lien }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(lien); toast('Lien copié ✓'); }
+  catch { prompt('Copie ce lien :', lien); }
+}
+
+const texteMagasins = m => (m || []).length + ' magasin' + ((m || []).length > 1 ? 's' : '') + ' (' + (m || []).join(', ') + ')';
+
+/** Après le chargement : lien d'item ouvert, puis invitation pas encore vue (une fenêtre à la fois). */
+async function montrerPartages() {
+  if (!config.configure || !config.moi || fenetre || detailId || fenetrePartageOuverte) return;
+  if (itemLien) { await fenetreLienItem(); return; }
+  const inv = (donnees.invitations || []).find(i => !invitationsVues.has(i.id));
+  if (inv) await fenetreInvitation(inv);
+}
+
+/** Fenêtre « X veut partager un item » : Accepter, Refuser ou Plus tard (bandeau en haut de la liste). */
+async function fenetreInvitation(inv) {
+  fenetrePartageOuverte = true;
+  const choix = await fenetreChoix(fermer => h('section', { class: 'feuille fenetre-prix', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Item partagé' },
+    h('h2', {}, '🔗 ' + (inv.dePar || 'Quelqu\'un') + ' veut partager un item'),
+    h('p', {}, h('strong', {}, '« ' + inv.nomItem + ' »'), h('br'), h('span', { class: 'petit' }, texteMagasins(inv.magasins))),
+    h('p', { class: 'petit' }, 'Si tu acceptes, l\'item sera commun : mêmes prix et mêmes magasins pour vous deux. Tu pourras t\'en retirer quand tu veux.'),
+    h('div', { class: 'deux-boutons' },
+      h('button', { class: 'secondaire', onclick: () => fermer('non') }, 'Refuser'),
+      h('button', { class: 'principal', onclick: () => fermer('oui') }, 'Accepter')),
+    h('button', { class: 'lien-discret', onclick: () => fermer(null) }, 'Plus tard')));
+  fenetrePartageOuverte = false;
+  invitationsVues.add(inv.id);
+  if (choix) await repondreInvitation(inv, choix === 'oui');
+  else afficher();
+  montrerPartages();
+}
+
+async function repondreInvitation(inv, accepter) {
+  const rep = await action('repondre', { id: inv.id, accepter, par: config.moi }, accepter ? '« ' + inv.nomItem + ' » ajouté à ta liste ✓' : 'Invitation refusée');
+  if (!rep) return;
+  donnees.invitations = (donnees.invitations || []).filter(i => i.id !== inv.id);
+  cache.set(donnees);
+  afficher();
+  if (accepter) charger();
+}
+
+/** Bandeau en haut de la liste : invitations pas encore acceptées ni refusées. */
+function bandeauInvitations() {
+  const liste = donnees.invitations || [];
+  if (!liste.length) return null;
+  return h('div', { class: 'bandeau-partage' }, liste.map(inv => h('div', { class: 'bandeau-ligne' },
+    h('span', {}, '🔗 ', h('strong', {}, inv.dePar || 'Quelqu\'un'), ' partage « ' + inv.nomItem + ' » avec toi'),
+    h('span', { class: 'bandeau-boutons' },
+      h('button', { class: 'secondaire petit-bouton', onclick: () => repondreInvitation(inv, false) }, 'Refuser'),
+      h('button', { class: 'principal petit-bouton', onclick: () => repondreInvitation(inv, true) }, 'Accepter')))));
+}
+
+/** Lien d'item ouvert dans une app déjà configurée : l'ajouter à ma liste ? */
+async function fenetreLienItem() {
+  const lien = itemLien;
+  fenetrePartageOuverte = true;
+  let info = null;
+  try { info = await appeler('apercuItem', { code: lien.c }); }
+  catch (e) { toast(messageErreur(e), 6000); }
+  itemLien = null;
+  if (!info) { fenetrePartageOuverte = false; return; }
+  const choix = await fenetreChoix(fermer => h('section', { class: 'feuille fenetre-prix', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Item partagé' },
+    h('h2', {}, '📦 Item partagé' + (info.dePar ? ' par ' + info.dePar : '')),
+    h('p', {}, h('strong', {}, '« ' + info.nom + ' »'), h('br'), h('span', { class: 'petit' }, texteMagasins(info.magasins))),
+    h('p', { class: 'petit' }, 'Il devient commun : mêmes prix et mêmes magasins pour vous deux. Tu pourras t\'en retirer quand tu veux.'),
+    h('div', { class: 'deux-boutons' },
+      h('button', { class: 'secondaire', onclick: () => fermer(false) }, 'Non merci'),
+      h('button', { class: 'principal', onclick: () => fermer(true) }, 'Ajouter à ma liste'))));
+  fenetrePartageOuverte = false;
+  if (!choix) { montrerPartages(); return; }
+  const rep = await action('rejoindreLien', { code: lien.c, par: config.moi }, null);
+  if (!rep) return;
+  toast(rep.deja ? 'Cet item est déjà dans ta liste.' : '« ' + info.nom + ' » ajouté à ta liste ✓');
+  await charger();
+  ouvrirArticle(rep.groupe);
+}
+
+/** Menu ⋮ › Partager cet item : avec une personne de l'app, ou par lien (texto…). */
+async function partagerItem(art) {
+  menuOuvert = false; afficher();
+  const choix = await fenetreChoix(fermer => {
+    const zone = h('div', { class: 'choix-personnes' }, h('p', { class: 'petit' }, 'Chargement des personnes…'));
+    const coches = new Set();
+    const bouton = h('button', { class: 'principal', disabled: true, onclick: () => fermer({ vers: [...coches] }) }, 'Partager');
+    appeler('personnes').then(rep => {
+      const dejaLa = new Set(art.communAvec);
+      zone.replaceChildren(...(rep.personnes.length ? rep.personnes.map(p => {
+        const deja = dejaLa.has(p.nom);
+        return h('label', { class: 'choix-personne' + (deja ? ' gris' : '') },
+          h('input', { type: 'checkbox', disabled: deja, onchange: e => {
+            if (e.target.checked) coches.add(p.cle); else coches.delete(p.cle);
+            bouton.disabled = !coches.size;
+          } }),
+          h('span', {}, h('strong', {}, p.prenoms.length ? p.prenoms.join(', ') : p.nom), h('br'),
+            h('span', { class: 'petit' }, p.nom.replace(/ \(.*\)$/, '') + (deja ? ' · déjà commun ✓' : ''))));
+      }) : [h('p', { class: 'petit' }, 'Personne d\'autre n\'utilise l\'app pour l\'instant : envoie plutôt le lien.')]));
+    }).catch(e => zone.replaceChildren(h('p', { class: 'alerte' }, messageErreur(e))));
+    return h('section', { class: 'feuille fenetre-prix', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Partager cet item' },
+      h('h2', {}, '🔗 Partager « ' + art.nom + ' »'),
+      h('p', { class: 'petit' }, 'L\'item devient commun : mêmes prix et mêmes magasins pour tous.'),
+      h('strong', {}, 'Avec une personne de l\'app'),
+      zone, bouton,
+      h('strong', {}, 'Ou par lien (texto, Messenger, courriel)'),
+      h('p', { class: 'petit' }, 'Marche aussi si la personne n\'a pas encore l\'app : elle crée sa liste et l\'item y est déjà.'),
+      h('button', { class: 'secondaire', onclick: () => fermer({ lien: true }) }, '📤 Envoyer le lien'),
+      h('button', { class: 'lien-discret', onclick: () => fermer(null) }, 'Annuler'));
+  });
+  if (!choix) return;
+  if (choix.vers) {
+    const rep = await action('partager', { groupe: art.id, vers: choix.vers, par: config.moi }, null);
+    if (rep) toast(rep.envoyees ? 'Invitation envoyée ✓ La personne la verra en ouvrant l\'app.' : 'Déjà partagé (ou invitation déjà envoyée).', 5000);
+    return;
+  }
+  const rep = await action('lienItem', { groupe: art.id }, null);
+  if (!rep) return;
+  donnees.articles.forEach(a => { if (groupeDe(a) === art.id) a.lienActif = true; });
+  cache.set(donnees);
+  await partagerLien(lienItem(rep.code), 'Regarde « ' + art.nom + ' » dans l\'app Suivi de prix :');
 }
 
 async function envoyerEnAttente() {
@@ -448,7 +585,7 @@ function afficher() {
   const actif = document.activeElement;
   const idFocus = actif && (actif.id === 'champ-lien' || actif.id === 'champ-recherche' || actif.id === 'champ-nom-article') ? actif.id : null;
   racine.replaceChildren();
-  if (creation && !config.configure) racine.append(ecranCreation());
+  if ((creation || itemLien) && !config.configure) racine.append(ecranCreation());
   else if (!config.configure) racine.append(ecranConfiguration());
   else if (!config.moi) racine.append(ecranPrenom());
   else {
@@ -537,14 +674,17 @@ function ecranCreation() {
     if (occupe) return;
     occupe = true; bouton.disabled = true; bouton.textContent = 'Création…';
     try {
-      const rep = await appeler('creerListe', { code: creation.c, nom: n, par: p }, creation.u, 'creation');
-      config.enregistrer(creation.u, rep.jeton);
+      const lien = creation || itemLien;
+      const rep = await appeler('creerListe', itemLien ? { codeItem: itemLien.c, nom: n, par: p } : { code: creation.c, nom: n, par: p }, lien.u, 'creation');
+      config.enregistrer(lien.u, rep.jeton);
       config.moi = p;
-      creation = null;
+      creation = null; itemLien = null; apercu = null;
+      if (rep.groupe) detailId = rep.groupe;
       donnees = { articles: [], historique: {}, utilisateurs: [p], heure: null, principale: false, nomListe: rep.nom };
       cache.set(donnees);
       toast('Ta liste « ' + rep.nom + ' » est prête ✓', 5000);
-      fenetresOuverture();
+      if (!rep.groupe) fenetresOuverture();
+      else if (!appInstallee()) { config.installProposee = true; fenetre = 'installer'; }
       afficher();
       charger();
     } catch (e) {
@@ -552,10 +692,22 @@ function ecranCreation() {
       occupe = false; bouton.disabled = false; bouton.textContent = 'Créer ma liste';
     }
   } }, 'Créer ma liste');
+  if (itemLien && !apercu) {
+    apercu = { attente: true };
+    appeler('apercuItem', { code: itemLien.c }, itemLien.u, 'apercu')
+      .then(rep => { apercu = rep; }).catch(e => { apercu = { erreur: messageErreur(e) }; }).finally(afficher);
+  }
+  if (itemLien) bouton.textContent = 'Créer ma liste et ajouter l\'item';
+  const carteItem = !itemLien ? null : apercu && apercu.nom
+    ? h('div', { class: 'carte item-partage' }, h('div', { class: 'carte-nom' }, '📦 ' + apercu.nom),
+      h('div', { class: 'carte-info' }, (apercu.dePar ? 'Partagé par ' + apercu.dePar + ' · ' : '') + texteMagasins(apercu.magasins)))
+    : apercu && apercu.erreur ? h('p', { class: 'alerte' }, apercu.erreur) : h('p', { class: 'petit' }, 'Chargement de l\'item…');
   return h('main', { class: 'accueil' },
     h('div', { class: 'logo' }, '$↓'),
-    h('h1', {}, 'Crée ta liste'),
-    h('p', {}, 'Suis le prix des articles qui t\'intéressent. Ta liste est à toi : les autres ne la voient pas.'),
+    h('h1', {}, itemLien ? 'Un item partagé avec toi' : 'Crée ta liste'),
+    carteItem,
+    h('p', {}, itemLien ? 'Crée ta liste pour suivre son prix. L\'item sera commun : mêmes prix pour vous deux. Le reste de ta liste est à toi.'
+      : 'Suis le prix des articles qui t\'intéressent. Ta liste est à toi : les autres ne la voient pas.'),
     nom, prenom, bouton);
 }
 
@@ -565,11 +717,12 @@ function ecranPrenom() {
     nom = String(nom || '').trim();
     if (!nom) { toast('Écris ton prénom.'); return; }
     config.moi = nom;
-    if (!partage) fenetresOuverture();
+    if (!partage && !itemLien) fenetresOuverture();
     afficher();
     await action('ajouterUtilisateur', { nom });
     if (rappelsActifs()) enregistrerRappels().catch(() => {});
     if (partage) { const p = partage; partage = null; ajouter(p.url, p.nom); }
+    montrerPartages();
   };
   return h('main', { class: 'accueil' },
     h('div', { class: 'logo' }, '$↓'),
@@ -628,6 +781,7 @@ function ecranPrincipal() {
         h('div', { class: 'ajout-boutons' },
           navigator.clipboard && navigator.clipboard.readText ? h('button', { class: 'principal', onclick: coller }, '📋 Coller')
             : h('button', { class: 'principal', onclick: valider }, 'Ajouter'))),
+      bandeauInvitations(),
       blocRecherche(),
       erreur ? h('p', { class: 'alerte' }, erreur) : null,
       h('div', { class: 'puces filtres' },
@@ -663,6 +817,7 @@ function carte(art) {
     h('div', { class: 'carte-bas' },
       h('span', { class: 'carte-info' }, ou, h('br'), [art.ajoutePar ? 'ajouté par ' + art.ajoutePar : '', jour(art.ajouteLe)].filter(Boolean).join(' · ')),
       h('span', { class: 'carte-droite' },
+        art.commun || !art.proprietaire ? h('span', { class: 'etiquette bleu' }, '🔗 commun') : null,
         art.magasins.every(a => a.dispo === 'rupture') ? h('span', { class: 'etiquette rouge' }, 'Rupture') : null,
         m ? variation(m) : null)),
     art.aVerifier.length ? h('div', { class: 'a-verifier' }, '🔔 À vérifier : ' + [...new Set(art.aVerifier.map(nomMagasin))].join(', ')) : null);
@@ -743,10 +898,21 @@ function menuArticle(art, autres) {
     autres.length ? h('button', { class: 'ligne-menu', onclick: async () => {
       const autre = await choisirArticle('Joindre à quel article ?', autres);
       if (autre && confirm('Mettre les magasins de « ' + art.nom + ' » dans « ' + autre.nom + ' » ? L\'historique est gardé.')) joindre(art.id, autre.id);
-    } }, '🔗 Joindre à un autre article') : null,
-    h('button', { class: 'ligne-menu rouge', onclick: async () => {
+    } }, '🧩 Joindre à un autre article') : null,
+    h('button', { class: 'ligne-menu', onclick: () => partagerItem(art) }, '🔗 Partager cet item'),
+    art.proprietaire && art.lienActif ? h('button', { class: 'ligne-menu', onclick: async () => {
+      if (!confirm('Arrêter le partage par lien ? Le lien envoyé ne marchera plus. Ceux qui ont déjà l\'item le gardent.')) return;
+      const rep = await action('arreterLien', { groupe: art.id }, 'Lien désactivé ✓');
+      if (rep) { donnees.articles.forEach(a => { if (groupeDe(a) === art.id) a.lienActif = false; }); cache.set(donnees); afficher(); }
+    } }, '⛔ Arrêter le partage par lien') : null,
+    !art.proprietaire ? h('button', { class: 'ligne-menu rouge', onclick: async () => {
+      if (!confirm('Te retirer de « ' + art.nom + ' » ? Il disparaît de ta liste seulement : les autres le gardent.')) return;
+      const rep = await action('quitter', { groupe: art.id }, 'Retiré de ta liste');
+      if (rep) { donnees.articles = donnees.articles.filter(x => groupeDe(x) !== art.id); cache.set(donnees); ouvrirArticle(null); }
+    } }, '🚪 Me retirer de cet item') : h('button', { class: 'ligne-menu rouge', onclick: async () => {
       const n = art.magasins.length;
-      if (!confirm('Supprimer « ' + art.nom + ' » de la liste' + (n > 1 ? ', avec ses ' + n + ' magasins' : '') + ' ?')) return;
+      if (!confirm((art.commun ? 'Cet item est commun avec ' + art.communAvec.length + ' liste' + (art.communAvec.length > 1 ? 's' : '') + ' : il sera supprimé pour tout le monde.\n\n' : '')
+        + 'Supprimer « ' + art.nom + ' » de la liste' + (n > 1 ? ', avec ses ' + n + ' magasins' : '') + ' ?')) return;
       const rep = await action('supprimer', { groupe: art.id, par: config.moi }, 'Supprimé');
       if (rep) { donnees.articles = donnees.articles.filter(x => groupeDe(x) !== art.id); cache.set(donnees); ouvrirArticle(null); }
     } }, '🗑️ Supprimer l\'article'));
@@ -774,6 +940,7 @@ function ecranDetail() {
       menuOuvert ? menuArticle(art, articles.filter(a => a.id !== art.id)) : null,
       h('div', { class: 'grand-prix' }, meilleur ? prixMagasin(meilleur) : '—', ' ', meilleur ? variation(meilleur) : null),
       meilleur ? h('p', { class: 'petit sous-prix' }, (magasins.length > 1 ? 'Meilleur prix, chez ' : 'Chez ') + nomMagasin(meilleur)) : null,
+      art.commun || !art.proprietaire ? h('p', { class: 'commun-avec' }, '🔗 Item commun avec : ' + (art.communAvec.join(' · ') || '—')) : null,
       h('div', { class: 'minmax' },
         h('div', {}, h('span', {}, 'Plus bas'), h('strong', {}, argent(bornes.length ? Math.min(...bornes) : null))),
         h('div', {}, h('span', {}, 'Plus haut'), h('strong', {}, argent(bornes.length ? Math.max(...bornes) : null))),
@@ -945,13 +1112,7 @@ function reglageVerification() {
 
 function ecranReglages() {
   const fermer = () => { fenetre = null; afficher(); };
-  const partager = async (lien, texte) => {
-    try {
-      if (navigator.share) { await navigator.share({ title: 'Suivi de prix', text: texte, url: lien }); return; }
-    } catch (e) { if (e && e.name === 'AbortError') return; }
-    try { await navigator.clipboard.writeText(lien); toast('Lien copié ✓'); }
-    catch { prompt('Copie ce lien :', lien); }
-  };
+  const partager = partagerLien;
   const inviter = () => partager(lienInvitation(), 'Rejoins ma liste dans l\'app Suivi de prix avec ce lien :');
   const partagerApp = () => {
     if (!donnees.codePartage) { toast('Actualise d\'abord la liste (↻), puis réessaie.'); return; }
@@ -1037,6 +1198,7 @@ function ecranAide() {
       section('👨‍👩‍👧 Inviter ou partager',
         '« Inviter dans ma liste » : pour ta famille, la personne voit et modifie TA liste.',
         '« Partager l\'app » : la personne crée SA propre liste, vide. Vous ne voyez pas la liste l\'un de l\'autre.',
+        'Un seul item : dans sa fiche, menu ⋮ › « 🔗 Partager cet item ». Il devient commun (mêmes prix pour tous) ; l\'autre peut s\'en retirer.',
         principale ? 'Réglages › Listes créées : vois les listes des autres, retire-en une, ou crée un nouveau lien de partage.' : null,
         'Un lien peut aussi être montré en code QR à scanner avec l\'appareil photo.'),
       section('📱 Installer l\'app',
@@ -1135,6 +1297,8 @@ function ouvrirRappel(article) {
 function lireDemarrage() {
   const inv = lireInvitation(location.hash);
   const cree = lireCreation(location.hash);
+  const item = lireItem(location.hash);
+  if (item) itemLien = item;
   if (cree && !config.configure) creation = cree;
   else if (cree) setTimeout(() => toast('Ce téléphone a déjà une liste. Pour en créer une autre : Réglages › Déconnecter, puis rouvre le lien.', 8000), 300);
   const params = new URLSearchParams(location.search);
@@ -1144,17 +1308,20 @@ function lireDemarrage() {
     const titre = (params.get('titre') || '').trim();
     partage = { url: lien, nom: titre && !/^https?:/i.test(titre) ? titre.slice(0, 150) : '' };
   }
-  if (inv || cree || lien || location.search || location.hash) history.replaceState(null, '', location.pathname);
+  if (inv || cree || item || lien || location.search || location.hash) history.replaceState(null, '', location.pathname);
   return inv;
 }
 
 async function demarrer() {
   const inv = lireDemarrage();
-  if (!rappelOuvert && !partage) fenetresOuverture();
+  if (!rappelOuvert && !partage && !itemLien) fenetresOuverture();
   afficher();
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
-    navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.rappel) ouvrirRappel(e.data.article); });
+    navigator.serviceWorker.addEventListener('message', e => {
+      if (e.data && e.data.rappel) ouvrirRappel(e.data.article);
+      if (e.data && e.data.partage) charger();
+    });
   }
   if (inv) await connecter(inv);
   if (rappelOuvert) ouvrirRappel(rappelOuvert);

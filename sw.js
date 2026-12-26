@@ -1,6 +1,6 @@
 // Service worker : garde l'app disponible hors ligne et reçoit ce qu'on partage depuis d'autres apps.
 // Change VERSION à chaque mise à jour publiée pour que les téléphones prennent la nouvelle version.
-const VERSION = 'prix-v20';
+const VERSION = 'prix-v21';
 const FICHIERS = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/app.js', 'js/api.js', 'js/graphique.js', 'js/qrcode.js', 'js/rappels.js', 'js/articles.js',
@@ -37,23 +37,25 @@ self.addEventListener('push', e => {
   try { m = e.data.json(); } catch { /* message illisible : texte général */ }
   e.waitUntil(self.registration.showNotification(m.titre || 'Prix à vérifier', {
     body: m.corps || 'Ouvre l\'app pour voir les articles.', icon: 'icons/icon-192.png', badge: 'icons/badge.png', lang: 'fr-CA',
-    tag: m.essai ? 'prix-essai' : 'prix-rappel', renotify: true, data: { article: m.article || '', essai: !!m.essai }
+    tag: m.essai ? 'prix-essai' : m.partage ? 'prix-partage' : 'prix-rappel', renotify: true,
+    data: { article: m.article || '', essai: !!m.essai, partage: !!m.partage }
   }));
 });
 
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const { article, essai } = e.notification.data || {};
+  const { article, essai, partage } = e.notification.data || {};
   e.waitUntil((async () => {
     const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const page = pages.find(p => p.url.startsWith(self.registration.scope));
     if (page) {
       await page.focus().catch(() => {});
-      if (!essai) page.postMessage({ rappel: true, article });
+      if (partage) page.postMessage({ partage: true });
+      else if (!essai) page.postMessage({ rappel: true, article });
       return;
     }
     const url = new URL('./', self.registration.scope);
-    if (!essai) url.searchParams.set('rappel', article || 'tous');
+    if (!essai && !partage) url.searchParams.set('rappel', article || 'tous');
     await self.clients.openWindow(url.href);
   })());
 });

@@ -57,6 +57,8 @@ export function regrouper(lignes) {
     const p = magasins[0];
     return { id, magasins, nom: magasins.map(a => a.nom).find(Boolean) || nomDuLien(p.url) || nomMagasin(p), rappel: p.rappel || '',
       ajoutePar: p.ajoutePar, ajouteLe: p.ajouteLe, meilleur: meilleurMagasin(magasins),
-      aVerifier: magasins.filter(a => a.statut === 'a-verifier') };
+      aVerifier: magasins.filter(a => a.statut === 'a-verifier'),
+      // Item commun : visible dans d'autres listes ; seule la liste qui l'a créé (proprietaire) le supprime.
+      commun: !!p.commun, proprietaire: p.proprietaire !== false, communAvec: p.communAvec || [], lienActif: !!p.lienActif };
   });
 }

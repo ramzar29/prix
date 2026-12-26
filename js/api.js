@@ -86,6 +86,8 @@ const adresseApp = () => location.origin + location.pathname.replace(/index\.htm
 
 export function lienInvitation() { return adresseApp() + '#invite=' + encoder({ u: config.api, j: config.jeton }); }
 export function lienPartageApp(code) { return adresseApp() + '#creer=' + encoder({ u: config.api, c: code }); }
+//   https://…/prix/#item=<base64 { u, c }>    -> item commun (code de l'item seulement : aucun accès au reste de la liste)
+export function lienItem(code) { return adresseApp() + '#item=' + encoder({ u: config.api, c: code }); }
 
 function lireLien(hash, cle, champ) {
   const m = String(hash || '').match(new RegExp(cle + '=([A-Za-z0-9_-]+)'));
@@ -99,6 +101,7 @@ function lireLien(hash, cle, champ) {
 }
 export const lireInvitation = hash => lireLien(hash, 'invite', 'j');
 export const lireCreation = hash => lireLien(hash, 'creer', 'c');
+export const lireItem = hash => lireLien(hash, 'item', 'c');
 
 /** Premier lien http(s) trouvé dans un texte partagé (Amazon partage « Regarde ça… https://a.co/d/… »). */
 export function extraireLien(...textes) {
