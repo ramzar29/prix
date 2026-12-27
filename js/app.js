@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin, semblables, dejaSuivi } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v24';
+const VERSION_APP = 'Prix · v25';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -409,7 +409,7 @@ async function trouverPlus() {
   if (!navigator.onLine) { toast('Pas de connexion au réseau.'); return; }
   plusEtat = 'en-cours'; afficher();
   try {
-    const rep = await appeler('plusMagasins', { jeton: jetonPlus });
+    const rep = await appeler('plusMagasins', { lien: jetonPlus });
     const hote = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; } };
     const vus = new Set(resultats.map(r => hote(r.url)));
     const nouveaux = (rep.resultats || []).filter(r => !vus.has(hote(r.url)) && vus.add(hote(r.url)));
