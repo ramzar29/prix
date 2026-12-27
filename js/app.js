@@ -5,7 +5,7 @@ import { graphique, couleurMagasin } from './graphique.js';
 import { regrouper, groupeDe, nomMagasin, semblables, dejaSuivi } from './articles.js';
 import { FREQUENCES, JOURS, nomFrequence, rappelsPossibles, rappelsActifs, enregistrerRappels, activerRappels, desactiverRappels, testerRappels } from './rappels.js';
 
-const VERSION_APP = 'Prix · v23';
+const VERSION_APP = 'Prix · v24';
 const racine = document.getElementById('app');
 
 let donnees = { articles: [], historique: {}, utilisateurs: [], heure: null, ...(cache.get() || {}) };
@@ -29,6 +29,8 @@ let coches = new Set();   // url des résultats cochés
 let ajoutRecherche = false; // ajout des résultats cochés en cours
 let proches = [];         // articles de la liste qui ressemblent à la recherche
 let cible = '';           // article à compléter (id du groupe), '' = créer un nouvel article
+let jetonPlus = '';       // fiche produit Google : « Trouver plus de magasins »
+let plusEtat = '';        // '' | 'en-cours' | 'fait'
 let visibles = 5;         // nombre de résultats montrés (bouton « Montrer 5 autres »)
 let nomArticle = '';      // nom du nouvel article créé par la recherche (pré-rempli avec la recherche)
 let progression = null;   // barre d'ajout : { fait, total, magasin, erreur, fini }
@@ -384,12 +386,13 @@ async function lancerRecherche() {
   const q = recherche.trim();
   if (q.length < 3) { toast('Écris au moins 3 lettres (ex. : vivoactive 6).'); return; }
   if (!navigator.onLine) { toast('Pas de connexion au réseau.'); return; }
-  rechercheEnCours = true; resultats = null; coches = new Set(); visibles = 5; progression = null; afficher();
+  rechercheEnCours = true; resultats = null; coches = new Set(); visibles = 5; progression = null; jetonPlus = ''; plusEtat = ''; afficher();
   nomArticle = q.charAt(0).toUpperCase() + q.slice(1);
   try {
     const rep = await appeler('chercher', { q });
     // D'abord les magasins avec un prix (du moins cher au plus cher), puis ceux à voir sur le site.
     resultats = (rep.resultats || []).slice().sort((a, b) => (nb(a.prix) ?? Infinity) - (nb(b.prix) ?? Infinity));
+    jetonPlus = rep.jetonPlus || '';
     proches = semblables(q, resultats.map(r => r.titre), regrouper(donnees.articles)).slice(0, 4);
     cible = proches.length ? proches[0].id : ''; // par défaut : compléter l'article semblable
     donnees.recherche = { ...(donnees.recherche || {}), active: true, compteur: rep.compteur || null };
@@ -398,6 +401,28 @@ async function lancerRecherche() {
   } catch (e) {
     toast(messageErreur(e), 7000);
   } finally { rechercheEnCours = false; afficher(); }
+}
+
+/** « Trouver plus de magasins » : vendeurs de la fiche produit Google (1 recherche de plus), sans doublons. */
+async function trouverPlus() {
+  if (plusEtat || !jetonPlus || !resultats) return;
+  if (!navigator.onLine) { toast('Pas de connexion au réseau.'); return; }
+  plusEtat = 'en-cours'; afficher();
+  try {
+    const rep = await appeler('plusMagasins', { jeton: jetonPlus });
+    const hote = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; } };
+    const vus = new Set(resultats.map(r => hote(r.url)));
+    const nouveaux = (rep.resultats || []).filter(r => !vus.has(hote(r.url)) && vus.add(hote(r.url)));
+    resultats = resultats.concat(nouveaux).sort((a, b) => (nb(a.prix) ?? Infinity) - (nb(b.prix) ?? Infinity));
+    if (nouveaux.length) visibles = Math.max(visibles, Math.min(resultats.length, visibles + 5));
+    donnees.recherche = { ...(donnees.recherche || {}), compteur: rep.compteur || (donnees.recherche || {}).compteur };
+    cache.set(donnees);
+    plusEtat = 'fait';
+    toast(nouveaux.length ? nouveaux.length + ' magasin' + (nouveaux.length > 1 ? 's' : '') + ' de plus trouvé' + (nouveaux.length > 1 ? 's' : '') : 'Pas d\'autres magasins trouvés.', 5000);
+  } catch (e) {
+    plusEtat = '';
+    toast(messageErreur(e), 7000);
+  } finally { afficher(); }
 }
 
 /** Nom de l'article : le titre de la page sans « | Best Buy Canada », « : Amazon.ca »… */
@@ -495,6 +520,9 @@ function blocRecherche() {
       resultats.length > visibles ? h('button', { class: 'secondaire', onclick: () => { visibles += 5; afficher(); } },
         'Montrer ' + Math.min(5, resultats.length - visibles) + ' autre' + (resultats.length - visibles > 1 ? 's' : '') +
         ' (' + (resultats.length - visibles) + ' de plus)') : null,
+      jetonPlus && plusEtat !== 'fait' ? h('button', { class: 'secondaire', disabled: plusEtat === 'en-cours' || ajoutRecherche, onclick: trouverPlus },
+        plusEtat === 'en-cours' ? 'Recherche d\'autres magasins…' : '🔎 Trouver plus de magasins (1 recherche)')
+        : h('p', { class: 'petit' }, plusEtat === 'fait' ? 'Tous les magasins trouvés sont affichés.' : 'Pas d\'autres magasins trouvés.'),
       articleCible() ? null : h('label', { class: 'nom-article' },
         h('span', { class: 'petit' }, 'Nom de l\'article'),
         champNom()),
